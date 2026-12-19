@@ -11,7 +11,8 @@ import { fmtDateLong, fmtDateShort, fmtDuration, fmtMinutes, targetText } from '
 export async function todayView(ctx) {
   const { service, state } = ctx;
   const date = state.date;
-  let pd = await service.planForDate(date);
+  // Keep an untouched recommendation in step with dojo sessions and equipment (never a plan being edited).
+  let pd = await service.refreshRecommendation(date, { skipPlanId: state.edit?.planId });
   if (!pd) pd = await service.createPlan(date, {});
   const [eq, dojo, next] = await Promise.all([service.effectiveEquipment(date), service.upcomingDojo(date), service.nextOverride(date)]);
 

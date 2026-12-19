@@ -22,6 +22,14 @@ export class OverlapError extends ServiceError {
 const EDITABLE = ['recommended', 'customised'];
 const byDateThenTime = (a, b) => a.date.localeCompare(b.date) || String(a.startTime || '').localeCompare(String(b.startTime || '')) || a.id.localeCompare(b.id);
 
+// Compares a stored plan with a freshly built recommendation, field for field.
+const itemSignature = (i) => [i.exerciseId, i.phase, i.targetDurationSeconds, i.targetRepetitions ?? null, i.notes || ''].join('|');
+const matchesRecommendation = (plan, items, rec) =>
+  plan.availableMinutes === rec.availableMinutes && plan.objective === rec.objective
+  && plan.estimatedDurationSeconds === rec.estimatedDurationSeconds && plan.recommendationReason === rec.reason
+  && plan.mode === rec.meta.mode && JSON.stringify(plan.equipment) === JSON.stringify(rec.equipment)
+  && items.length === rec.items.length && items.every((it, n) => itemSignature(it) === itemSignature(rec.items[n]));
+
 export function createService(repo) {
   // ---------- settings ----------
   const getSettings = () => repo.getSettings();
@@ -267,6 +275,12 @@ export function createService(repo) {
     const plan = await mustGetPlan(planId, EDITABLE);
     const variant = (plan.variant || 0) + (bumpVariant ? 1 : 0);
     const rec = await buildRecommendation(plan.date, minutes ?? plan.availableMinutes, variant);
+    await applyRecommendation(planId, rec, variant);
+    return getPlan(planId);
+  }
+
+  /** Replaces a plan's exercises and summary with a recommendation, in place. */
+  async function applyRecommendation(planId, rec, variant) {
     await clearItems(planId);
     await writeItems(planId, rec.items);
     await repo.save('trainingPlans', {
@@ -274,7 +288,27 @@ export function createService(repo) {
       estimatedDurationSeconds: rec.estimatedDurationSeconds, status: 'recommended',
       recommendationReason: rec.reason, variant, mode: rec.meta.mode, equipment: rec.equipment,
     });
-    return getPlan(planId);
+  }
+
+  /**
+   * Today's plan, brought up to date with the current planned dojo sessions and equipment.
+   * Only an untouched 'recommended' plan is ever rewritten, and only when the engine's output for
+   * today actually differs from what is stored. Customised, started, finished and skipped plans
+   * are returned as they are. Keeps the plan's variant and minutes, so a manual Regenerate sticks.
+   * `skipPlanId` leaves a plan alone while the person is editing it. Returns null when there is no plan.
+   */
+  async function refreshRecommendation(date, { skipPlanId = null } = {}) {
+    const current = await planForDate(date);
+    if (!current || current.plan.status !== 'recommended' || current.plan.id === skipPlanId) return current;
+    const { plan, items } = current;
+    const variant = plan.variant || 0;
+    const rec = await buildRecommendation(date, plan.availableMinutes, variant);
+    if (matchesRecommendation(plan, items, rec)) return current;
+    // Re-check just before writing: the plan may have been customised or started in the meantime.
+    const latest = await repo.get('trainingPlans', plan.id);
+    if (!latest || latest.status !== 'recommended') return planForDate(date);
+    await applyRecommendation(plan.id, rec, variant);
+    return getPlan(plan.id);
   }
 
   /** Replace the whole exercise list (add, remove, replace, reorder, adjust). */
@@ -492,7 +526,7 @@ export function createService(repo) {
     listOverrides, addOverride, updateOverride, removeOverride, endOverride, effectiveEquipment, nextOverride,
     planDojo, updatePlannedDojo, rescheduleDojo, cancelDojo, completePlannedDojo, listPlannedDojo, upcomingDojo,
     recordDojoKeiko,
-    buildRecommendation, createPlan, getPlan, planForDate, regeneratePlan, savePlanItems,
+    buildRecommendation, createPlan, getPlan, planForDate, refreshRecommendation, regeneratePlan, savePlanItems,
     startPlan, unstartPlan, skipPlan, markRestDay, finishHomeSession,
     startActivityTimer, pauseActivityTimer, resumeActivityTimer, resetActivityTimer, acknowledgeTimerAlert,
     completeActivity, skipActivity, reopenActivity,

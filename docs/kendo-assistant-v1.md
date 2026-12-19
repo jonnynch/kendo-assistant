@@ -15,6 +15,14 @@ Fewer than 3 sessions in 28 days adds the beginner filter (difficulty 1 only). O
 completed ones are represented solely by their actual session, so nothing is double counted. Variety comes from a hash of exercise id
 plus the absolute day number plus `variant` (Regenerate); no weekday is ever used.
 
+## Keeping today's recommendation current
+Every render of Today calls `service.refreshRecommendation(date)`, so a change to planned dojo sessions (added, edited, cancelled, rescheduled, completed), to temporary equipment (added, edited, ended, removed) or to the normal equipment setting is reflected immediately: the UI already re-renders after each of those actions, so no reload is needed.
+
+- It re-runs the existing engine (`buildRecommendation`) with the plan's own minutes and `variant`, then compares the result with the stored plan. Only if they differ is the plan rewritten in place (same plan id). Unchanged inputs, or changes the engine does not use (notes, a session 3+ days away, a future-dated override), write nothing.
+- Because the comparison is on the engine's output, anything else the engine reads also refreshes an untouched recommendation: recorded training load (e.g. logging keiko) and the exercise library (e.g. deactivating an exercise the plan uses).
+- Only a plan with status `recommended` is ever touched. `customised` (your edits), `started`, `completed`, `partial` and `skipped` plans are returned as they are, and a plan open in Customise is skipped until you save or discard. Regenerating is still your explicit choice for a customised plan.
+- It never creates a plan; Today still does that when the date has none. Manual Regenerate and the minutes field are unchanged, and a regenerated variant is kept by later refreshes.
+
 ## Data
 Stores: settings, exercises, equipmentOverrides, plannedDojoSessions, trainingPlans, planExercises, trainingSessions, sessionExercises.
 Schema additions beyond the brief: `exercises.tags` (warmup/cooldown), `trainingSessions.intensity`, `sessionExercises.intensitySnapshot/order`,
