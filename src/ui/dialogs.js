@@ -3,6 +3,7 @@ import {
 } from '../core/constants.js';
 import { addDays } from '../core/dates.js';
 import { exerciseIsCompatible } from '../core/equipment.js';
+import { joinLines, parseLines } from '../core/instructions.js';
 import { btn, h, toast } from './dom.js';
 
 const opts = (labels, keys, numeric) => keys.map((k) => ({ value: numeric ? Number(k) : k, label: labels[k] }));
@@ -154,9 +155,15 @@ export function exerciseForm(ctx, existing = null) {
       { name: 'name', label: 'Name', required: true, value: existing?.name || '' },
       { name: 'category', label: 'Category', type: 'select', value: existing?.category || 'technique', options: opts(CATEGORY_LABELS, CATEGORIES) },
       { name: 'description', label: 'Description', type: 'textarea', value: existing?.description || '' },
-      { name: 'instructions', label: 'Instructions', type: 'textarea', rows: 4, value: existing?.instructions || '' },
+      { name: 'purpose', label: 'Purpose (optional)', value: existing?.purpose || '', hint: 'Why do this exercise?' },
+      { name: 'startingPosition', label: 'Starting position (optional)', type: 'textarea', rows: 2, value: existing?.startingPosition || '' },
+      { name: 'steps', label: 'Steps (one per line)', type: 'textarea', rows: 5, value: joinLines(existing?.steps), hint: 'Numbers are added for you.' },
+      { name: 'keyPoints', label: 'Key technical points (one per line)', type: 'textarea', rows: 3, value: joinLines(existing?.keyPoints) },
+      { name: 'commonMistakes', label: 'Common mistakes (one per line)', type: 'textarea', rows: 3, value: joinLines(existing?.commonMistakes) },
+      { name: 'instructions', label: 'Other instructions (free text)', type: 'textarea', rows: 3, value: existing?.instructions || '', hint: 'Shown on its own if there are no steps, or as notes next to them.' },
       { name: 'minutes', label: 'Suggested duration (minutes)', type: 'number', min: 0.5, step: 0.25, required: true, value: existing ? +(existing.defaultDurationSeconds / 60).toFixed(2) : 3 },
       { name: 'reps', label: 'Suggested repetitions (optional)', type: 'number', min: 1, step: 1, value: existing?.defaultRepetitions ?? '' },
+      { name: 'repsOnly', label: 'Tracking', type: 'checks', value: existing?.repsOnly ? ['repsOnly'] : [], options: [{ value: 'repsOnly', label: 'Count repetitions only (no timer during a session)' }] },
       { name: 'difficulty', label: 'Difficulty', type: 'select', numeric: true, value: existing?.difficulty ?? 1, options: opts(DIFFICULTY_LABELS, [1, 2, 3], true) },
       { name: 'intensity', label: 'Intensity', type: 'select', numeric: true, value: existing?.intensity ?? 2, options: INTENSITY_OPTIONS },
       { name: 'equipment', label: 'Equipment needed', type: 'checks', value: existing?.equipment || ['bodyweight'], options: equipmentOptions() },
@@ -168,7 +175,9 @@ export function exerciseForm(ctx, existing = null) {
       await ctx.service.saveExercise({
         ...(existing ? { id: existing.id } : {}),
         name: v.name, category: v.category, description: v.description || '', instructions: v.instructions || '',
-        defaultDurationSeconds: Math.round((v.minutes || 1) * 60), defaultRepetitions: v.reps || null,
+        purpose: v.purpose || '', startingPosition: v.startingPosition || '',
+        steps: parseLines(v.steps), keyPoints: parseLines(v.keyPoints), commonMistakes: parseLines(v.commonMistakes),
+        defaultDurationSeconds: Math.round((v.minutes || 1) * 60), defaultRepetitions: v.reps || null, repsOnly: v.repsOnly.includes('repsOnly'),
         difficulty: v.difficulty, intensity: v.intensity, equipment: v.equipment.length ? v.equipment : ['bodyweight'],
         tags: v.tags, videoUrl: v.videoUrl || null, safetyNotes: v.safetyNotes || '',
       });

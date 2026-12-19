@@ -1,7 +1,10 @@
 import { CATEGORY_LABELS, EQUIPMENT_LABELS, INTENSITY_LABELS, PHASES, PHASE_LABELS } from '../core/constants.js';
 import { MAX_MINUTES, MIN_MINUTES } from '../core/engine.js';
 import { btn, chip, h, toast } from './dom.js';
+import { sessionProgress, pickActivity, progressStatus } from '../core/activity.js';
+import { activityCard, activityStatusLabel } from './activity.js';
 import { dojoCard } from './components.js';
+import { instructionsView } from './instructions.js';
 import { dojoForm, keikoDialog, pickExerciseDialog, travelDialog } from './dialogs.js';
 import { fmtDateLong, fmtDateShort, fmtDuration, fmtMinutes, targetText } from './format.js';
 
@@ -51,11 +54,7 @@ function planSection(ctx, pd, eq) {
 function exerciseDetails(item) {
   const ex = item.exercise;
   if (!ex) return null;
-  return h('details', null,
-    h('summary', null, 'How to'),
-    h('p', null, ex.instructions || ex.description),
-    ex.safetyNotes && h('p', { class: 'safety' }, `Safety: ${ex.safetyNotes}`),
-    ex.videoUrl && h('p', null, h('a', { href: ex.videoUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Watch video')));
+  return h('details', null, h('summary', null, 'How to'), instructionsView(ex));
 }
 
 function itemRow(item) {
@@ -176,43 +175,58 @@ function editBar(ctx, plan, eq) {
 // ---------- running a session ----------
 function executionCard(ctx, pd) {
   const { plan, items } = pd;
-  const rows = items.map((item) => {
-    const status = h('select', { value: 'skipped', 'aria-label': 'Status' },
-      h('option', { value: 'skipped' }, 'Not done'), h('option', { value: 'partial' }, 'Partial'), h('option', { value: 'completed' }, 'Done'));
-    const minutes = h('input', { type: 'number', min: 0, step: 0.25, value: +(item.targetDurationSeconds / 60).toFixed(2), 'aria-label': 'Minutes done' });
-    const reps = h('input', { type: 'number', min: 0, step: 1, value: item.targetRepetitions ?? '', placeholder: '-', 'aria-label': 'Reps done' });
-    return { item, status, minutes, reps };
-  });
+  const prog = sessionProgress(items);
+  const active = pickActivity(items, ctx.state.activeItemId);
   const planned = items.reduce((a, i) => a + i.targetDurationSeconds, 0);
   const elapsed = plan.startedAt ? Math.round((Date.now() - Date.parse(plan.startedAt)) / 60000) : 0;
   const total = h('input', { type: 'number', min: 1, step: 1, value: elapsed >= 1 && elapsed <= 180 ? elapsed : Math.round(planned / 60), 'aria-label': 'Total minutes' });
   const notes = h('textarea', { rows: 2, placeholder: 'How did it go?' });
 
   const finish = async () => {
-    const results = rows.map((r) => ({
-      planExerciseId: r.item.id, status: r.status.value,
-      actualDurationSeconds: r.status.value === 'skipped' ? 0 : Math.round(parseFloat(r.minutes.value || '0') * 60),
-      actualRepetitions: r.reps.value === '' ? null : parseInt(r.reps.value, 10),
-    }));
-    const res = await ctx.service.finishHomeSession(plan.id, { results, actualDurationSeconds: Math.round(parseFloat(total.value || '0') * 60), notes: notes.value.trim() });
+    if (prog.remaining && !confirm(`${prog.remaining} activit${prog.remaining === 1 ? 'y has' : 'ies have'} not been finished and will be recorded as skipped. Finish the session anyway?`)) return;
+    const res = await ctx.service.finishHomeSession(plan.id, { results: [], actualDurationSeconds: Math.round(parseFloat(total.value || '0') * 60), notes: notes.value.trim() });
+    ctx.state.activeItemId = null;
     toast(res.session ? 'Session recorded' : 'Nothing was marked done, so this counts as skipped');
     await ctx.refresh();
   };
 
+  const markRest = async () => {
+    if (!confirm('Record every unfinished activity as done at its planned time and repetitions?')) return;
+    for (const it of items.filter((i) => !progressStatus(i))) await ctx.service.completeActivity(plan.id, it.id, { at: Date.now() });
+    ctx.state.activeItemId = null;
+    await ctx.refresh();
+  };
+
+  const position = active ? items.indexOf(active) + 1 : 0;
   return h('section', { class: 'card plan running' },
     h('p', { class: 'muted' }, 'Session in progress'),
     h('h2', null, plan.objective),
-    h('p', { class: 'muted' }, 'Mark what you did. Anything left as "Not done" is recorded as skipped.'),
-    btn('Mark all done', () => { rows.forEach((r) => { r.status.value = 'completed'; }); }),
-    h('ol', { class: 'items' }, rows.map((r) => h('li', { class: 'item' },
-      h('div', { class: 'item-head' }, h('strong', null, r.item.exercise ? r.item.exercise.name : 'Unavailable exercise'), h('span', { class: 'target' }, `Target ${targetText(r.item)}`)),
-      h('div', { class: 'row fields' }, h('label', null, 'Status', r.status), h('label', null, 'Minutes', r.minutes), h('label', null, 'Reps', r.reps)),
-      exerciseDetails(r.item)))),
+    h('div', { class: 'session-progress' },
+      h('progress', { max: prog.total || 1, value: prog.finished, 'aria-label': 'Session progress' }),
+      h('p', { class: 'muted' }, `${prog.finished} of ${prog.total} activities finished`
+        + (prog.finished ? ` (${prog.completed} done, ${prog.partial} partial, ${prog.skipped} skipped)` : ''))),
+    active
+      ? activityCard(ctx, plan, active, position, items.length)
+      : h('p', { class: 'muted' }, 'Every activity is recorded. Add a note and finish the session below.'),
+    h('h3', { class: 'phase' }, 'All activities'),
+    h('ol', { class: 'items' }, items.map((it) => h('li', { class: `item act-row${active && it.id === active.id ? ' current' : ''}` },
+      h('div', { class: 'item-head' },
+        h('strong', null, it.exercise ? it.exercise.name : 'Unavailable exercise'),
+        h('span', { class: `act-status s-${progressStatus(it) || (it.timer ? it.timer.status : 'todo')}` }, activityStatusLabel(it))),
+      h('div', { class: 'item-head' },
+        h('span', { class: 'target' }, targetText(it)),
+        btn(progressStatus(it) ? 'View' : 'Open', async () => { ctx.state.activeItemId = it.id; await ctx.refresh(); }, { disabled: !!active && it.id === active.id }))))),
+    prog.remaining > 0 && btn('Mark all remaining done', markRest),
     h('div', { class: 'field' }, h('label', null, 'Total time (minutes)', total)),
     h('div', { class: 'field' }, h('label', null, 'Notes', notes)),
     h('div', { class: 'row btns wrap' },
       btn('Finish session', finish, { primary: true, small: false }),
-      btn('Back to plan', async () => { await ctx.service.unstartPlan(plan.id); await ctx.refresh(); }),
+      btn('Back to plan', async () => {
+        if ((prog.finished || items.some((i) => i.timer)) && !confirm('Going back to the plan clears the activities and timers recorded in this session. Continue?')) return;
+        ctx.state.activeItemId = null;
+        await ctx.service.unstartPlan(plan.id);
+        await ctx.refresh();
+      }),
       btn('Skip session', async () => { if (confirm('Skip this session? It will not count as training.')) { await ctx.service.skipPlan(plan.id); await ctx.refresh(); } }, { danger: true })));
 }
 

@@ -1,6 +1,6 @@
 // Offline-first service worker: precaches the app shell, serves cache first.
 // Bump CACHE whenever any listed file changes so installed copies update.
-const CACHE = 'kendo-assistant-v1';
+const CACHE = 'kendo-assistant-v2';
 const ASSETS = [
   './',
   'index.html',
@@ -9,24 +9,30 @@ const ASSETS = [
   'icons/icon.svg',
   'icons/icon-192.png',
   'icons/icon-512.png',
+  'src/core/activity.js',
   'src/core/constants.js',
   'src/core/dates.js',
   'src/core/engine.js',
   'src/core/equipment.js',
+  'src/core/instructions.js',
   'src/core/load.js',
   'src/core/records.js',
   'src/core/seed.js',
+  'src/core/timer.js',
   'src/data/backends.js',
   'src/data/migrations.js',
   'src/data/repository.js',
   'src/data/service.js',
   'src/data/validate.js',
+  'src/ui/activity.js',
+  'src/ui/alert.js',
   'src/ui/app.js',
   'src/ui/components.js',
   'src/ui/dialogs.js',
   'src/ui/dom.js',
   'src/ui/format.js',
   'src/ui/history.js',
+  'src/ui/instructions.js',
   'src/ui/library.js',
   'src/ui/settings.js',
   'src/ui/today.js',

@@ -3,14 +3,17 @@
 // `to` number and bump CURRENT_SCHEMA_VERSION.
 
 import { STORE_NAMES } from '../core/constants.js';
+import { SEED_EXERCISES } from '../core/seed.js';
 
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 
 const DEFAULTS = {
   exercises: { isActive: true, isCustom: false, tags: [] },
   trainingSessions: { intensity: 2 },
   plannedDojoSessions: { status: 'planned' },
 };
+
+const STRUCTURED_DEFAULTS = { purpose: '', startingPosition: '', steps: [], keyPoints: [], commonMistakes: [], repsOnly: false };
 
 export const MIGRATIONS = [
   {
@@ -31,6 +34,27 @@ export const MIGRATIONS = [
         }
         if (changed.length) await backend.putMany(store, changed);
       }
+    },
+  },
+  {
+    to: 2,
+    name: 'structured exercise instructions: add the new fields, and fill them for built-in exercises that lack them',
+    async run(backend) {
+      const seeds = new Map(SEED_EXERCISES.map((e) => [e.id, e]));
+      const empty = (v) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
+      const changed = [];
+      for (const r of await backend.getAll('exercises')) {
+        if (!r || typeof r !== 'object' || !r.id) continue; // leave unreadable rows untouched
+        const next = { ...r };
+        const seed = !r.isCustom ? seeds.get(r.id) : null;
+        for (const [k, def] of Object.entries(STRUCTURED_DEFAULTS)) {
+          if (next[k] === undefined) next[k] = Array.isArray(def) ? [] : def;
+          // Only ever fills gaps: free text and anything the user already wrote stay untouched.
+          if (seed && empty(next[k]) && !empty(seed[k])) next[k] = Array.isArray(seed[k]) ? [...seed[k]] : seed[k];
+        }
+        if (JSON.stringify(next) !== JSON.stringify(r)) changed.push(next);
+      }
+      if (changed.length) await backend.putMany('exercises', changed);
     },
   },
 ];
