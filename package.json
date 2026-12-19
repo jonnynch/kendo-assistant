@@ -1,0 +1,12 @@
+{
+  "name": "kendo-assistant",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Kendo Dojo Assistant - personal kendo training companion (offline-first PWA)",
+  "scripts": {
+    "test": "node --test",
+    "start": "node tools/serve.mjs"
+  },
+  "engines": { "node": ">=18" }
+}
