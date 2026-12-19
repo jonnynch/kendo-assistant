@@ -3,7 +3,12 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: ['**'] # every branch, including a newly pushed one, so CI runs before a PR exists
+
+# A branch with an open pull request triggers both events; keep one run per branch.
+concurrency:
+  group: ci-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
