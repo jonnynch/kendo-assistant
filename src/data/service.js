@@ -4,6 +4,8 @@ import { DEFAULT_MINUTES, recommend } from '../core/engine.js';
 import { addDays, isISODate, localISODate } from '../core/dates.js';
 import { findOverlap, getEffectiveEquipment, normalizeEquipment } from '../core/equipment.js';
 import { buildSessionExercises, deriveSessionIntensity, deriveSessionStatus, summarizeActual } from '../core/records.js';
+import { activityKind, resultFromProgress } from '../core/activity.js';
+import { elapsedMs, markAlerted, normalizeTimer, pauseTimer, resetTimer, startTimer } from '../core/timer.js';
 import { ValidationError } from './validate.js';
 
 export class ServiceError extends Error {
@@ -38,6 +40,7 @@ export function createService(repo) {
   }
 
   async function saveExercise(data) {
+    if (data.repsOnly && !(Number(data.defaultRepetitions) > 0)) throw new ValidationError('A repetitions-only exercise needs a suggested number of repetitions');
     const isNew = !data.id;
     return repo.save('exercises', { ...data, ...(isNew ? { isCustom: true, isActive: data.isActive !== false } : {}) });
   }
@@ -239,7 +242,8 @@ export function createService(repo) {
     if (!plan) return null;
     const [rows, exercises, sessions] = await Promise.all([repo.list('planExercises'), repo.list('exercises'), repo.list('trainingSessions')]);
     const byId = new Map(exercises.map((e) => [e.id, e]));
-    const items = rows.filter((r) => r.planId === id).sort((a, b) => a.order - b.order).map((r) => ({ ...r, exercise: byId.get(r.exerciseId) || null }));
+    const items = rows.filter((r) => r.planId === id).sort((a, b) => a.order - b.order)
+      .map((r) => ({ ...r, timer: normalizeTimer(r.timer), exercise: byId.get(r.exerciseId) || null }));
     const session = sessions.find((s) => s.planId === id) || null;
     return { plan, items, session: session ? await attachExercises(session) : null };
   }
@@ -295,12 +299,14 @@ export function createService(repo) {
 
   async function unstartPlan(planId) {
     await mustGetPlan(planId, ['started']);
+    await clearActivityState(planId, { progress: true });
     await repo.save('trainingPlans', { id: planId, status: 'recommended', startedAt: null });
     return getPlan(planId);
   }
 
   async function skipPlan(planId, reason = 'skipped') {
     await mustGetPlan(planId, [...EDITABLE, 'started']);
+    await clearActivityState(planId);
     return repo.save('trainingPlans', { id: planId, status: 'skipped', skipReason: reason });
   }
 
@@ -325,9 +331,14 @@ export function createService(repo) {
     const plan = await mustGetPlan(planId, [...EDITABLE, 'started']);
     const { items } = await getPlan(planId);
     const exercises = await repo.list('exercises');
-    const drafts = buildSessionExercises(items, results, new Map(exercises.map((e) => [e.id, e])));
+    // An explicit result wins; otherwise use what was recorded as the user finished each activity.
+    // An activity that was never completed or skipped counts as skipped, even if its timer ran.
+    const explicit = new Map((results || []).map((r) => [r.planExerciseId, r]));
+    const merged = items.map((i) => explicit.get(i.id) || resultFromProgress(i)).filter(Boolean);
+    const drafts = buildSessionExercises(items, merged, new Map(exercises.map((e) => [e.id, e])));
     const status = deriveSessionStatus(drafts);
 
+    await clearActivityState(planId);
     if (status === 'none') {
       await repo.save('trainingPlans', { id: planId, status: 'skipped', skipReason: 'nothing-completed' });
       return { session: null, sessionExercises: [] };
@@ -344,6 +355,111 @@ export function createService(repo) {
     for (const d of drafts) sessionExercises.push(await repo.save('sessionExercises', { ...d, sessionId: session.id }));
     await repo.save('trainingPlans', { id: planId, status });
     return { session, sessionExercises };
+  }
+
+
+  // ---------- activities in a running session ----------
+  // Timer and progress live on the plan item (planExercises.timer / .progress), so they survive a
+  // reload. Times are epoch milliseconds supplied by the caller (`at`), never read from the repo
+  // clock, so elapsed time stays correct however long the page was in the background.
+
+  async function mustGetActivity(planId, itemId) {
+    await mustGetPlan(planId, ['started']);
+    const row = await repo.get('planExercises', itemId);
+    if (!row || row.planId !== planId) throw new ServiceError('Activity not found', 'not-found');
+    return { row, exercise: await repo.get('exercises', row.exerciseId) };
+  }
+
+  async function mustGetTimedActivity(planId, itemId) {
+    const found = await mustGetActivity(planId, itemId);
+    if (found.row.progress) throw new ServiceError('This activity is already finished. Reopen it to use the timer again.', 'bad-status');
+    if (activityKind({ ...found.row, exercise: found.exercise }) === 'reps') throw new ServiceError('Repetition-only activities do not use a timer.', 'no-timer');
+    return found;
+  }
+
+  /** Only one timer may run at a time, across every plan. */
+  async function pauseOtherTimers(exceptId, at) {
+    for (const r of await repo.list('planExercises')) {
+      const t = r.id !== exceptId ? normalizeTimer(r.timer) : null;
+      if (t && t.status === 'running') await repo.save('planExercises', { id: r.id, timer: pauseTimer(t, at) });
+    }
+  }
+
+  async function startActivityTimer(planId, itemId, { at = Date.now() } = {}) {
+    const { row } = await mustGetTimedActivity(planId, itemId);
+    await pauseOtherTimers(itemId, at);
+    const timer = startTimer(row.timer, at);
+    await repo.save('planExercises', { id: itemId, timer });
+    return timer;
+  }
+
+  async function pauseActivityTimer(planId, itemId, { at = Date.now() } = {}) {
+    const { row } = await mustGetTimedActivity(planId, itemId);
+    const timer = pauseTimer(row.timer, at);
+    await repo.save('planExercises', { id: itemId, timer });
+    return timer;
+  }
+
+  async function resumeActivityTimer(planId, itemId, { at = Date.now() } = {}) {
+    const { row } = await mustGetTimedActivity(planId, itemId);
+    if (!normalizeTimer(row.timer)) throw new ServiceError('Start the timer first.', 'bad-status');
+    return startActivityTimer(planId, itemId, { at });
+  }
+
+  async function resetActivityTimer(planId, itemId) {
+    await mustGetTimedActivity(planId, itemId);
+    await repo.save('planExercises', { id: itemId, timer: resetTimer() });
+    return null;
+  }
+
+  /** Remembers that the target alert has been shown, so a reload does not fire it again. */
+  async function acknowledgeTimerAlert(planId, itemId, { at = Date.now() } = {}) {
+    const { row } = await mustGetTimedActivity(planId, itemId);
+    const timer = markAlerted(row.timer, at);
+    if (timer) await repo.save('planExercises', { id: itemId, timer });
+    return timer;
+  }
+
+  /**
+   * The only way an activity becomes completed or partial: an explicit user action.
+   * Actual minutes default to the timer's elapsed time (else the target, for 'completed'); the
+   * user may override both minutes and repetitions.
+   */
+  async function completeActivity(planId, itemId, { status = 'completed', actualDurationSeconds, actualRepetitions, at = Date.now() } = {}) {
+    if (status !== 'completed' && status !== 'partial') throw new ValidationError('Status must be completed or partial');
+    const { row } = await mustGetActivity(planId, itemId);
+    const elapsed = elapsedMs(row.timer, at);
+    let seconds;
+    if (actualDurationSeconds != null) seconds = actualDurationSeconds;
+    else if (elapsed > 0) seconds = elapsed / 1000;
+    else seconds = status === 'completed' ? row.targetDurationSeconds : 0;
+    const reps = actualRepetitions != null ? actualRepetitions : (status === 'completed' ? row.targetRepetitions ?? null : null);
+    return saveProgress(itemId, status, seconds, reps);
+  }
+
+  const skipActivity = async (planId, itemId) => {
+    await mustGetActivity(planId, itemId);
+    return saveProgress(itemId, 'skipped', 0, null);
+  };
+
+  /** Undo a completed, partial or skipped activity so it can be done again. */
+  async function reopenActivity(planId, itemId) {
+    await mustGetActivity(planId, itemId);
+    await repo.save('planExercises', { id: itemId, progress: null, timer: null });
+  }
+
+  async function saveProgress(itemId, status, seconds, reps) {
+    const actualDurationSeconds = status === 'skipped' ? 0 : Math.max(0, Math.round(Number(seconds) || 0));
+    const actualRepetitions = status === 'skipped' || reps == null ? null : Math.max(0, Math.round(Number(reps) || 0));
+    const progress = { status, actualDurationSeconds, actualRepetitions, at: repo.now() };
+    await repo.save('planExercises', { id: itemId, progress, timer: null });
+    return progress;
+  }
+
+  async function clearActivityState(planId, { progress = false } = {}) {
+    for (const r of (await repo.list('planExercises')).filter((i) => i.planId === planId)) {
+      if (r.timer || (progress && r.progress)) await repo.save('planExercises', { id: r.id, timer: null, ...(progress ? { progress: null } : {}) });
+    }
   }
 
   // ---------- history ----------
@@ -378,6 +494,8 @@ export function createService(repo) {
     recordDojoKeiko,
     buildRecommendation, createPlan, getPlan, planForDate, regeneratePlan, savePlanItems,
     startPlan, unstartPlan, skipPlan, markRestDay, finishHomeSession,
+    startActivityTimer, pauseActivityTimer, resumeActivityTimer, resetActivityTimer, acknowledgeTimerAlert,
+    completeActivity, skipActivity, reopenActivity,
     listHistory, getStats,
     get warnings() { return repo.warnings; },
   };

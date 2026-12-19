@@ -24,7 +24,7 @@ const check = {
   object: (v) => v !== null && typeof v === 'object' && !Array.isArray(v),
 };
 
-// field: [kind, options]  options: required, def, nullable, enum, min, max, of (array element enum)
+// field: [kind, options]  options: required, def, nullable, enum, min, max, of (array element enum), strings (array of non-empty trimmed strings)
 const SPECS = {
   settings: {
     id: ['id', { required: true }],
@@ -47,6 +47,12 @@ const SPECS = {
     equipment: ['array', { def: () => ['bodyweight'], of: EQUIPMENT }],
     videoUrl: ['string', { nullable: true }],
     safetyNotes: ['string', { def: '' }],
+    purpose: ['string', { def: '' }],
+    startingPosition: ['string', { def: '' }],
+    steps: ['array', { def: () => [], strings: true }],
+    keyPoints: ['array', { def: () => [], strings: true }],
+    commonMistakes: ['array', { def: () => [], strings: true }],
+    repsOnly: ['bool', { def: false }],
     tags: ['array', { def: () => [] }],
     isCustom: ['bool', { def: false }],
     isActive: ['bool', { def: true }],
@@ -94,6 +100,8 @@ const SPECS = {
     targetDurationSeconds: ['number', { def: 120, min: 5, max: 14400 }],
     targetRepetitions: ['number', { nullable: true, min: 1, max: 100000 }],
     notes: ['string', { def: '' }],
+    progress: ['object', { nullable: true }], // { status, actualDurationSeconds, actualRepetitions } once the activity is finished
+    timer: ['object', { nullable: true }],    // see core/timer.js; null = stopped
   },
   trainingSessions: {
     id: ['id', { required: true }],
@@ -151,6 +159,7 @@ export function normalizeRecord(store, record) {
       if (o.max != null && v > o.max) return { error: `${fieldName(store, key)} must be at most ${o.max}` };
     }
     if (o.of) { v = v.filter((x) => o.of.includes(x)); out[key] = v; }
+    if (o.strings) out[key] = v.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim());
   }
   const post = POST[store] && POST[store](out);
   if (post) return { error: `${store}: ${post}` };

@@ -20,6 +20,14 @@ export function fmtDuration(sec) {
   return s ? `${m} min ${s} s` : `${m} min`;
 }
 
+/** Clock text such as 4:05 or 1:02:03. Remaining time rounds up and elapsed rounds down, so the two agree at the target. */
+export function fmtClock(ms, rounding = 'floor') {
+  const total = Math.max(0, Math[rounding === 'ceil' ? 'ceil' : 'floor']((Number(ms) || 0) / 1000));
+  const hrs = Math.floor(total / 3600), min = Math.floor((total % 3600) / 60), sec = total % 60;
+  const ss = String(sec).padStart(2, '0');
+  return hrs ? `${hrs}:${String(min).padStart(2, '0')}:${ss}` : `${min}:${ss}`;
+}
+
 export const fmtMinutes = (sec) => `${Math.max(1, Math.round(sec / 60))} min`;
 
 export function targetText(item) {
