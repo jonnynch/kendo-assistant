@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+      - run: npm run build
+      - name: Check the build contains the offline shell
+        run: |
+          for f in dist/index.html dist/sw.js dist/manifest.webmanifest dist/_headers dist/src/ui/app.js; do
+            test -f "$f" || { echo "missing $f"; exit 1; }
+          done
+          ! test -e dist/tests

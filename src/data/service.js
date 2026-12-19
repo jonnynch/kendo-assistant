@@ -1,0 +1,384 @@
+// Domain operations. UI code calls these; they use the repository and the pure core modules.
+
+import { DEFAULT_MINUTES, recommend } from '../core/engine.js';
+import { addDays, isISODate, localISODate } from '../core/dates.js';
+import { findOverlap, getEffectiveEquipment, normalizeEquipment } from '../core/equipment.js';
+import { buildSessionExercises, deriveSessionIntensity, deriveSessionStatus, summarizeActual } from '../core/records.js';
+import { ValidationError } from './validate.js';
+
+export class ServiceError extends Error {
+  constructor(message, code = 'error') { super(message); this.name = 'ServiceError'; this.code = code; }
+}
+export class OverlapError extends ServiceError {
+  constructor(conflict) {
+    super(`This overlaps an existing equipment override (${conflict.startDate} to ${conflict.endDate || 'open-ended'}). Edit or remove that one first.`, 'overlap');
+    this.name = 'OverlapError';
+    this.conflict = conflict;
+  }
+}
+
+const EDITABLE = ['recommended', 'customised'];
+const byDateThenTime = (a, b) => a.date.localeCompare(b.date) || String(a.startTime || '').localeCompare(String(b.startTime || '')) || a.id.localeCompare(b.id);
+
+export function createService(repo) {
+  // ---------- settings ----------
+  const getSettings = () => repo.getSettings();
+
+  async function updateSettings(patch) {
+    const next = {};
+    if (patch.defaultEquipment) next.defaultEquipment = normalizeEquipment(patch.defaultEquipment);
+    if ('defaultAvailableMinutes' in patch) next.defaultAvailableMinutes = patch.defaultAvailableMinutes || null;
+    return repo.save('settings', { id: 'settings', ...next });
+  }
+
+  // ---------- exercises ----------
+  async function listExercises({ activeOnly = false } = {}) {
+    const all = await repo.list('exercises');
+    return all.filter((e) => !activeOnly || e.isActive).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async function saveExercise(data) {
+    const isNew = !data.id;
+    return repo.save('exercises', { ...data, ...(isNew ? { isCustom: true, isActive: data.isActive !== false } : {}) });
+  }
+
+  const setExerciseActive = (id, isActive) => repo.save('exercises', { id, isActive: !!isActive });
+
+  // ---------- equipment ----------
+  async function listOverrides() {
+    return (await repo.list('equipmentOverrides')).sort((a, b) => a.startDate.localeCompare(b.startDate));
+  }
+
+  async function addOverride({ startDate, endDate = null, availableEquipment, notes = '' }) {
+    const candidate = { startDate, endDate: endDate || null, availableEquipment: normalizeEquipment(availableEquipment), notes };
+    assertOverrideDates(candidate);
+    const conflict = findOverlap(candidate, await listOverrides());
+    if (conflict) throw new OverlapError(conflict);
+    return repo.save('equipmentOverrides', candidate);
+  }
+
+  async function updateOverride(id, patch) {
+    const existing = await repo.get('equipmentOverrides', id);
+    if (!existing) throw new ServiceError('Override not found', 'not-found');
+    const candidate = { ...existing, ...patch };
+    if (patch.availableEquipment) candidate.availableEquipment = normalizeEquipment(patch.availableEquipment);
+    candidate.endDate = candidate.endDate || null;
+    assertOverrideDates(candidate);
+    const conflict = findOverlap(candidate, await listOverrides(), id);
+    if (conflict) throw new OverlapError(conflict);
+    return repo.save('equipmentOverrides', candidate);
+  }
+
+  function assertOverrideDates(o) {
+    if (!isISODate(o.startDate)) throw new ValidationError('Start date is required');
+    if (o.endDate && !isISODate(o.endDate)) throw new ValidationError('End date is invalid');
+    if (o.endDate && o.endDate < o.startDate) throw new ValidationError('End date must not be before the start date');
+  }
+
+  /** Clearing an override simply removes it; defaults were never touched. */
+  const removeOverride = (id) => repo.remove('equipmentOverrides', id);
+
+  /** "I'm back": the override stays in force through the day before `date`. */
+  async function endOverride(id, date) {
+    const o = await repo.get('equipmentOverrides', id);
+    if (!o) return null;
+    const lastDay = addDays(date, -1);
+    if (lastDay < o.startDate) { await removeOverride(id); return null; }
+    return repo.save('equipmentOverrides', { id, endDate: lastDay });
+  }
+
+  async function effectiveEquipment(date) {
+    const [settings, overrides] = await Promise.all([getSettings(), listOverrides()]);
+    return getEffectiveEquipment(date, settings.defaultEquipment, overrides);
+  }
+
+  async function nextOverride(date) {
+    return (await listOverrides()).find((o) => o.startDate > date) || null;
+  }
+
+  // ---------- planned dojo sessions ----------
+  const dojoFields = (d) => ({
+    date: d.date,
+    startTime: d.startTime || null,
+    expectedDurationMinutes: Number(d.expectedDurationMinutes) || 60,
+    sessionType: d.sessionType || 'keiko',
+    expectedIntensity: Number(d.expectedIntensity) || 2,
+    notes: d.notes || '',
+  });
+
+  const planDojo = (d) => repo.save('plannedDojoSessions', { ...dojoFields(d), status: 'planned' });
+
+  async function updatePlannedDojo(id, patch) {
+    const p = await mustGetPlanned(id);
+    if (p.status !== 'planned') throw new ServiceError('Only planned sessions can be edited', 'bad-status');
+    return repo.save('plannedDojoSessions', { ...dojoFields({ ...p, ...patch }), id });
+  }
+
+  async function mustGetPlanned(id) {
+    const p = await repo.get('plannedDojoSessions', id);
+    if (!p) throw new ServiceError('Planned session not found', 'not-found');
+    return p;
+  }
+
+  /** The original is kept as 'rescheduled' and a new planned record is created. */
+  async function rescheduleDojo(id, { date, startTime = null }) {
+    const p = await mustGetPlanned(id);
+    if (p.status !== 'planned') throw new ServiceError('Only planned sessions can be rescheduled', 'bad-status');
+    const next = await repo.save('plannedDojoSessions', {
+      ...dojoFields({ ...p, date, startTime }), status: 'planned', rescheduledFromId: id,
+    });
+    await repo.save('plannedDojoSessions', { id, status: 'rescheduled', rescheduledToId: next.id });
+    return next;
+  }
+
+  async function cancelDojo(id) {
+    const p = await mustGetPlanned(id);
+    if (p.status !== 'planned') throw new ServiceError('Only planned sessions can be cancelled', 'bad-status');
+    return repo.save('plannedDojoSessions', { id, status: 'cancelled' });
+  }
+
+  /**
+   * Creates (or returns the existing) actual dojo session linked to the planned one.
+   * Idempotent: completing twice never creates a second record.
+   */
+  async function completePlannedDojo(id, { actualDurationSeconds, intensity, notes, date } = {}) {
+    const p = await mustGetPlanned(id);
+    const sessions = await repo.list('trainingSessions');
+    let session = sessions.find((s) => s.plannedDojoSessionId === id);
+    if (!session) {
+      if (p.status !== 'planned') throw new ServiceError('Only planned sessions can be completed', 'bad-status');
+      session = await repo.save('trainingSessions', {
+        date: date || p.date,
+        sessionType: 'dojo',
+        planId: null,
+        plannedDojoSessionId: id,
+        actualDurationSeconds: Math.round(actualDurationSeconds > 0 ? actualDurationSeconds : p.expectedDurationMinutes * 60),
+        status: 'completed',
+        intensity: intensity || p.expectedIntensity,
+        notes: notes ?? p.notes ?? '',
+        startedAt: null,
+        completedAt: repo.now(),
+      });
+    }
+    if (p.status !== 'completed' || p.completedSessionId !== session.id) {
+      await repo.save('plannedDojoSessions', { id, status: 'completed', completedSessionId: session.id });
+    }
+    return session;
+  }
+
+  /** Manual dojo keiko record; no planned session needed. */
+  async function recordDojoKeiko({ date, durationMinutes, intensity = 2, notes = '' }) {
+    if (!isISODate(date)) throw new ValidationError('Date is required');
+    if (!(Number(durationMinutes) > 0)) throw new ValidationError('Duration must be greater than zero');
+    return repo.save('trainingSessions', {
+      date, sessionType: 'dojo', planId: null, plannedDojoSessionId: null,
+      actualDurationSeconds: Math.round(Number(durationMinutes) * 60),
+      status: 'completed', intensity: Number(intensity) || 2, notes,
+      startedAt: null, completedAt: repo.now(),
+    });
+  }
+
+  async function listPlannedDojo() {
+    return (await repo.list('plannedDojoSessions')).filter((p) => p.status === 'planned').sort(byDateThenTime);
+  }
+
+  async function upcomingDojo(date) {
+    const planned = await listPlannedDojo();
+    return { overdue: planned.filter((p) => p.date < date), upcoming: planned.filter((p) => p.date >= date) };
+  }
+
+  // ---------- plans ----------
+  async function recommendationInputs() {
+    const [exercises, settings, overrides, plannedSessions, sessions, sessionExercises] = await Promise.all([
+      repo.list('exercises'), getSettings(), repo.list('equipmentOverrides'), repo.list('plannedDojoSessions'),
+      repo.list('trainingSessions'), repo.list('sessionExercises'),
+    ]);
+    const bySession = new Map();
+    for (const se of sessionExercises) {
+      if (!bySession.has(se.sessionId)) bySession.set(se.sessionId, []);
+      bySession.get(se.sessionId).push(se);
+    }
+    return {
+      exercises, defaultEquipment: settings.defaultEquipment, overrides, plannedSessions,
+      sessions: sessions.map((s) => ({ ...s, exercises: bySession.get(s.id) || [] })),
+    };
+  }
+
+  async function buildRecommendation(date, minutes, variant = 0) {
+    return recommend({ ...(await recommendationInputs()), date, availableMinutes: minutes, variant });
+  }
+
+  async function writeItems(planId, items) {
+    for (const [order, it] of items.entries()) {
+      await repo.save('planExercises', {
+        planId, exerciseId: it.exerciseId, order, phase: it.phase || 'main',
+        targetDurationSeconds: it.targetDurationSeconds, targetRepetitions: it.targetRepetitions ?? null, notes: it.notes || '',
+      });
+    }
+  }
+
+  async function clearItems(planId) {
+    for (const it of (await repo.list('planExercises')).filter((i) => i.planId === planId)) await repo.remove('planExercises', it.id);
+  }
+
+  async function createPlan(date, { minutes, variant = 0 } = {}) {
+    if (!isISODate(date)) throw new ValidationError('Date is required');
+    const settings = await getSettings();
+    const rec = await buildRecommendation(date, minutes ?? settings.defaultAvailableMinutes ?? DEFAULT_MINUTES, variant);
+    const plan = await repo.save('trainingPlans', {
+      date, availableMinutes: rec.availableMinutes, objective: rec.objective,
+      estimatedDurationSeconds: rec.estimatedDurationSeconds, status: 'recommended',
+      recommendationReason: rec.reason, variant, mode: rec.meta.mode, equipment: rec.equipment,
+    });
+    await writeItems(plan.id, rec.items);
+    return getPlan(plan.id);
+  }
+
+  async function getPlan(id) {
+    const plan = await repo.get('trainingPlans', id);
+    if (!plan) return null;
+    const [rows, exercises, sessions] = await Promise.all([repo.list('planExercises'), repo.list('exercises'), repo.list('trainingSessions')]);
+    const byId = new Map(exercises.map((e) => [e.id, e]));
+    const items = rows.filter((r) => r.planId === id).sort((a, b) => a.order - b.order).map((r) => ({ ...r, exercise: byId.get(r.exerciseId) || null }));
+    const session = sessions.find((s) => s.planId === id) || null;
+    return { plan, items, session: session ? await attachExercises(session) : null };
+  }
+
+  /** The plan to show for a date: the latest in-progress one, otherwise the latest of any status. */
+  async function planForDate(date) {
+    const plans = (await repo.list('trainingPlans')).filter((p) => p.date === date)
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || b.id.localeCompare(a.id));
+    const chosen = plans.find((p) => ['recommended', 'customised', 'started'].includes(p.status)) || plans[0];
+    return chosen ? getPlan(chosen.id) : null;
+  }
+
+  async function mustGetPlan(id, allowed) {
+    const plan = await repo.get('trainingPlans', id);
+    if (!plan) throw new ServiceError('Plan not found', 'not-found');
+    if (allowed && !allowed.includes(plan.status)) throw new ServiceError(`This session is already ${plan.status}.`, 'bad-status');
+    return plan;
+  }
+
+  async function regeneratePlan(planId, { minutes, bumpVariant = true } = {}) {
+    const plan = await mustGetPlan(planId, EDITABLE);
+    const variant = (plan.variant || 0) + (bumpVariant ? 1 : 0);
+    const rec = await buildRecommendation(plan.date, minutes ?? plan.availableMinutes, variant);
+    await clearItems(planId);
+    await writeItems(planId, rec.items);
+    await repo.save('trainingPlans', {
+      id: planId, availableMinutes: rec.availableMinutes, objective: rec.objective,
+      estimatedDurationSeconds: rec.estimatedDurationSeconds, status: 'recommended',
+      recommendationReason: rec.reason, variant, mode: rec.meta.mode, equipment: rec.equipment,
+    });
+    return getPlan(planId);
+  }
+
+  /** Replace the whole exercise list (add, remove, replace, reorder, adjust). */
+  async function savePlanItems(planId, items) {
+    await mustGetPlan(planId, EDITABLE);
+    await clearItems(planId);
+    await writeItems(planId, items);
+    await repo.save('trainingPlans', {
+      id: planId, status: 'customised',
+      estimatedDurationSeconds: items.reduce((a, i) => a + (Number(i.targetDurationSeconds) || 0), 0),
+    });
+    return getPlan(planId);
+  }
+
+  async function startPlan(planId) {
+    const plan = await mustGetPlan(planId);
+    if (plan.status === 'started') return getPlan(planId);
+    await mustGetPlan(planId, EDITABLE);
+    await repo.save('trainingPlans', { id: planId, status: 'started', startedAt: repo.now() });
+    return getPlan(planId);
+  }
+
+  async function unstartPlan(planId) {
+    await mustGetPlan(planId, ['started']);
+    await repo.save('trainingPlans', { id: planId, status: 'recommended', startedAt: null });
+    return getPlan(planId);
+  }
+
+  async function skipPlan(planId, reason = 'skipped') {
+    await mustGetPlan(planId, [...EDITABLE, 'started']);
+    return repo.save('trainingPlans', { id: planId, status: 'skipped', skipReason: reason });
+  }
+
+  /** A rest day is a skipped plan with reason 'rest'. It is never counted as training. */
+  async function markRestDay(date) {
+    const current = await planForDate(date);
+    if (current && [...EDITABLE, 'started'].includes(current.plan.status)) return skipPlan(current.plan.id, 'rest');
+    return repo.save('trainingPlans', {
+      date, availableMinutes: 0, objective: 'Rest day', estimatedDurationSeconds: 0, status: 'skipped',
+      recommendationReason: 'You chose a rest day.', skipReason: 'rest',
+    });
+  }
+
+  /**
+   * Completes a home session. If nothing was done, the plan is marked skipped and no session is created.
+   * Returns { session, sessionExercises } or { session: null }.
+   */
+  async function finishHomeSession(planId, { results = [], actualDurationSeconds, notes = '' } = {}) {
+    const existing = (await repo.list('trainingSessions')).find((s) => s.planId === planId);
+    if (existing) return { session: existing, sessionExercises: await sessionExercisesFor(existing.id) };
+
+    const plan = await mustGetPlan(planId, [...EDITABLE, 'started']);
+    const { items } = await getPlan(planId);
+    const exercises = await repo.list('exercises');
+    const drafts = buildSessionExercises(items, results, new Map(exercises.map((e) => [e.id, e])));
+    const status = deriveSessionStatus(drafts);
+
+    if (status === 'none') {
+      await repo.save('trainingPlans', { id: planId, status: 'skipped', skipReason: 'nothing-completed' });
+      return { session: null, sessionExercises: [] };
+    }
+
+    const sum = drafts.reduce((a, d) => a + d.actualDurationSeconds, 0);
+    const session = await repo.save('trainingSessions', {
+      date: plan.date, sessionType: 'home', planId, plannedDojoSessionId: null,
+      actualDurationSeconds: Math.round(actualDurationSeconds > 0 ? actualDurationSeconds : sum),
+      status, intensity: deriveSessionIntensity(drafts), notes,
+      startedAt: plan.startedAt || null, completedAt: repo.now(),
+    });
+    const sessionExercises = [];
+    for (const d of drafts) sessionExercises.push(await repo.save('sessionExercises', { ...d, sessionId: session.id }));
+    await repo.save('trainingPlans', { id: planId, status });
+    return { session, sessionExercises };
+  }
+
+  // ---------- history ----------
+  async function sessionExercisesFor(sessionId) {
+    return (await repo.list('sessionExercises')).filter((e) => e.sessionId === sessionId).sort((a, b) => a.order - b.order);
+  }
+
+  async function attachExercises(session) {
+    return { ...session, exercises: await sessionExercisesFor(session.id) };
+  }
+
+  async function listHistory({ limit = 100 } = {}) {
+    const [sessions, exercises] = await Promise.all([repo.list('trainingSessions'), repo.list('sessionExercises')]);
+    const by = new Map();
+    for (const e of exercises) { if (!by.has(e.sessionId)) by.set(e.sessionId, []); by.get(e.sessionId).push(e); }
+    return sessions
+      .sort((a, b) => b.date.localeCompare(a.date) || String(b.completedAt).localeCompare(String(a.completedAt)))
+      .slice(0, limit)
+      .map((s) => ({ ...s, exercises: (by.get(s.id) || []).sort((a, b) => a.order - b.order) }));
+  }
+
+  async function getStats(range) {
+    return summarizeActual(await repo.list('trainingSessions'), range);
+  }
+
+  return {
+    today: () => localISODate(),
+    getSettings, updateSettings,
+    listExercises, saveExercise, setExerciseActive,
+    listOverrides, addOverride, updateOverride, removeOverride, endOverride, effectiveEquipment, nextOverride,
+    planDojo, updatePlannedDojo, rescheduleDojo, cancelDojo, completePlannedDojo, listPlannedDojo, upcomingDojo,
+    recordDojoKeiko,
+    buildRecommendation, createPlan, getPlan, planForDate, regeneratePlan, savePlanItems,
+    startPlan, unstartPlan, skipPlan, markRestDay, finishHomeSession,
+    listHistory, getStats,
+    get warnings() { return repo.warnings; },
+  };
+}
