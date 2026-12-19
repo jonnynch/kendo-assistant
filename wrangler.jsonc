@@ -1,0 +1,18 @@
+// Cloudflare Pages configuration. `npm run build` writes the static site to dist/.
+// Pages reads only the top-level keys below plus the `env.preview` and `env.production` blocks.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kendo-assistant",
+  "pages_build_output_dir": "./dist",
+  "compatibility_date": "2026-12-20",
+
+  "env": {
+    // Used for preview deployments (every non-production branch and pull request).
+    // The app is fully static with no variables or bindings, so this is empty for now.
+    // Put preview-only vars or bindings here so they never touch production.
+    "preview": {},
+
+    // Used for the production branch (main).
+    "production": {}
+  }
+}
