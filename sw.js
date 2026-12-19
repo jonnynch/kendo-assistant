@@ -1,6 +1,6 @@
 // Offline-first service worker: precaches the app shell, serves cache first.
 // Bump CACHE whenever any listed file changes so installed copies update.
-const CACHE = 'kendo-assistant-v2';
+const CACHE = 'kendo-assistant-v3';
 const ASSETS = [
   './',
   'index.html',
