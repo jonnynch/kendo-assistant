@@ -5,7 +5,7 @@
 import { STORE_NAMES } from '../core/constants.js';
 import { SEED_EXERCISES } from '../core/seed.js';
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 const DEFAULTS = {
   exercises: { isActive: true, isCustom: false, tags: [] },
@@ -55,6 +55,26 @@ export const MIGRATIONS = [
         if (JSON.stringify(next) !== JSON.stringify(r)) changed.push(next);
       }
       if (changed.length) await backend.putMany('exercises', changed);
+    },
+  },
+  {
+    to: 3,
+    name: 'exercise library expansion: add built-in exercises that are missing (progression fields default on read)',
+    async run(backend, { now }) {
+      // The library is only seeded once, so existing installs get the new built-ins here.
+      // Matched by id: nothing that already exists (edited, disabled or not) is touched.
+      const existing = await backend.getAll('exercises');
+      const have = new Set(existing.map((r) => r && r.id));
+      const rows = SEED_EXERCISES.filter((e) => !have.has(e.id)).map((e) => ({ ...e, createdAt: now, updatedAt: now }));
+      // Built-ins that gained level hints get them only where the person has none of their own.
+      const seeds = new Map(SEED_EXERCISES.map((e) => [e.id, e]));
+      for (const r of existing) {
+        const seed = r && !r.isCustom ? seeds.get(r.id) : null;
+        if (seed && seed.progressionCues.length && !(Array.isArray(r.progressionCues) && r.progressionCues.length)) {
+          rows.push({ ...r, progressionCues: [...seed.progressionCues] });
+        }
+      }
+      if (rows.length) await backend.putMany('exercises', rows);
     },
   },
 ];

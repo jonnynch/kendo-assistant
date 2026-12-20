@@ -1,5 +1,6 @@
 import { CATEGORIES, CATEGORY_LABELS, DIFFICULTY_LABELS, EQUIPMENT_LABELS, INTENSITY_LABELS } from '../core/constants.js';
-import { btn, chip, h } from './dom.js';
+import { PROGRESSION_KIND_LABELS, canProgress, currentCue, describeProgression, levelOf, progressionKind } from '../core/progression.js';
+import { btn, chip, h, toast } from './dom.js';
 import { exerciseForm } from './dialogs.js';
 import { instructionsView } from './instructions.js';
 import { fmtDuration } from './format.js';
@@ -28,11 +29,20 @@ function card(ctx, e) {
     h('div', { class: 'item-head' }, h('h3', null, e.name), h('span', { class: 'target' }, `${e.repsOnly && e.defaultRepetitions ? '' : fmtDuration(e.defaultDurationSeconds)}${e.defaultRepetitions ? `${e.repsOnly ? '' : ' · '}${e.defaultRepetitions} reps` : ''}`)),
     h('div', { class: 'chips small' },
       chip(CATEGORY_LABELS[e.category]), chip(`${INTENSITY_LABELS[e.intensity]} intensity`), chip(DIFFICULTY_LABELS[e.difficulty]),
+      canProgress(e) && chip(`Progresses by ${PROGRESSION_KIND_LABELS[progressionKind(e)].toLowerCase()}`),
       e.equipment.map((q) => chip(EQUIPMENT_LABELS[q], 'eq')), e.isCustom && chip('Custom', 'custom'), !e.isActive && chip('Disabled', 'off')),
+    h('p', { class: 'fineprint' }, describeProgression(e)),
+    canProgress(e) && currentCue(e) && h('p', { class: 'fineprint' }, `Your level: ${currentCue(e)}`),
     h('details', null,
       h('summary', null, 'Instructions and safety'),
       instructionsView(e)),
     h('div', { class: 'row btns' },
       btn('Edit', () => exerciseForm(ctx, e)),
+      canProgress(e) && (levelOf(e) !== 0 || e.easyStreak > 0) && btn('Reset level', async () => {
+        if (!confirm(`Reset ${e.name} to its starting target?`)) return;
+        await ctx.service.resetProgression(e.id);
+        toast('Back to the starting target');
+        await ctx.refresh();
+      }),
       btn(e.isActive ? 'Disable' : 'Enable', async () => { await ctx.service.setExerciseActive(e.id, !e.isActive); await ctx.refresh(); })));
 }

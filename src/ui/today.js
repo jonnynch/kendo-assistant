@@ -1,5 +1,6 @@
 import { CATEGORY_LABELS, EQUIPMENT_LABELS, INTENSITY_LABELS, PHASES, PHASE_LABELS } from '../core/constants.js';
 import { MAX_MINUTES, MIN_MINUTES } from '../core/engine.js';
+import { FEEDBACK_LABELS, canProgress, currentCue, levelOf, summarizeProgression } from '../core/progression.js';
 import { btn, chip, h, toast } from './dom.js';
 import { sessionProgress, pickActivity, progressStatus } from '../core/activity.js';
 import { activityCard, activityStatusLabel } from './activity.js';
@@ -64,7 +65,9 @@ function itemRow(item) {
     h('div', { class: 'item-head' },
       h('strong', null, ex ? ex.name : 'Unavailable exercise'),
       h('span', { class: 'target' }, targetText(item))),
-    h('div', { class: 'chips small' }, ex && chip(CATEGORY_LABELS[ex.category]), ex && chip(INTENSITY_LABELS[ex.intensity])),
+    h('div', { class: 'chips small' }, ex && chip(CATEGORY_LABELS[ex.category]), ex && chip(INTENSITY_LABELS[ex.intensity]),
+      ex && canProgress(ex) && levelOf(ex) !== 0 && chip(`Level ${levelOf(ex) > 0 ? '+' : ''}${levelOf(ex)}`)),
+    ex && currentCue(ex) && h('p', { class: 'fineprint' }, `Your level: ${currentCue(ex)}`),
     exerciseDetails(item));
 }
 
@@ -187,7 +190,8 @@ function executionCard(ctx, pd) {
     if (prog.remaining && !confirm(`${prog.remaining} activit${prog.remaining === 1 ? 'y has' : 'ies have'} not been finished and will be recorded as skipped. Finish the session anyway?`)) return;
     const res = await ctx.service.finishHomeSession(plan.id, { results: [], actualDurationSeconds: Math.round(parseFloat(total.value || '0') * 60), notes: notes.value.trim() });
     ctx.state.activeItemId = null;
-    toast(res.session ? 'Session recorded' : 'Nothing was marked done, so this counts as skipped');
+    const moves = summarizeProgression(res.progression);
+    toast(res.session ? `Session recorded${moves.length ? `. ${moves.join('. ')}` : ''}` : 'Nothing was marked done, so this counts as skipped');
     await ctx.refresh();
   };
 
@@ -240,7 +244,7 @@ function doneCard(ctx, pd) {
     session && h('p', null, `${fmtDuration(session.actualDurationSeconds)} recorded. ${done.length} of ${session.exercises.length} exercises done.`),
     session?.notes && h('p', { class: 'muted' }, session.notes),
     h('ul', { class: 'plain' }, (session?.exercises || []).map((e) => h('li', { class: e.status === 'skipped' ? 'skipped' : '' },
-      `${e.exerciseNameSnapshot}: ${e.status === 'skipped' ? 'skipped' : `${fmtDuration(e.actualDurationSeconds)}${e.actualRepetitions ? `, ${e.actualRepetitions} reps` : ''}${e.status === 'partial' ? ' (partial)' : ''}`}`))),
+      `${e.exerciseNameSnapshot}: ${e.status === 'skipped' ? 'skipped' : `${fmtDuration(e.actualDurationSeconds)}${e.actualRepetitions ? `, ${e.actualRepetitions} reps` : ''}${e.status === 'partial' ? ' (partial)' : ''}${e.feedback ? `, ${FEEDBACK_LABELS[e.feedback].toLowerCase()}` : ''}`}`))),
     btn('Plan another session', async () => { await ctx.service.createPlan(ctx.state.date, {}); await ctx.refresh(); }));
 }
 

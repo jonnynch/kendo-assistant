@@ -41,5 +41,6 @@ export function resultFromProgress(item) {
     planExerciseId: item.id, status,
     actualDurationSeconds: Number(item.progress.actualDurationSeconds) || 0,
     actualRepetitions: item.progress.actualRepetitions ?? null,
+    feedback: item.progress.feedback ?? null,
   };
 }

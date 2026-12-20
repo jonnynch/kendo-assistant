@@ -167,6 +167,10 @@ export function exerciseForm(ctx, existing = null) {
       { name: 'difficulty', label: 'Difficulty', type: 'select', numeric: true, value: existing?.difficulty ?? 1, options: opts(DIFFICULTY_LABELS, [1, 2, 3], true) },
       { name: 'intensity', label: 'Intensity', type: 'select', numeric: true, value: existing?.intensity ?? 2, options: INTENSITY_OPTIONS },
       { name: 'equipment', label: 'Equipment needed', type: 'checks', value: existing?.equipment || ['bodyweight'], options: equipmentOptions() },
+      { name: 'progressionKind', label: 'How it progresses', type: 'select', value: existing?.progressionKind || '', options: [
+        { value: '', label: 'Automatic (repetitions if it has a target, otherwise duration)' },
+        { value: 'reps', label: 'More repetitions' }, { value: 'duration', label: 'Longer duration' }, { value: 'none', label: 'Never progress' },
+      ], hint: 'Warm-up, cool-down and recovery exercises never progress.' },
       { name: 'tags', label: 'Can be used as (recovery exercises)', type: 'checks', value: existing?.tags || [], options: tagOptions },
       { name: 'videoUrl', label: 'Video URL (optional)', type: 'url', value: existing?.videoUrl || '' },
       { name: 'safetyNotes', label: 'Safety notes', type: 'textarea', rows: 2, value: existing?.safetyNotes || '' },
@@ -179,6 +183,7 @@ export function exerciseForm(ctx, existing = null) {
         steps: parseLines(v.steps), keyPoints: parseLines(v.keyPoints), commonMistakes: parseLines(v.commonMistakes),
         defaultDurationSeconds: Math.round((v.minutes || 1) * 60), defaultRepetitions: v.reps || null, repsOnly: v.repsOnly.includes('repsOnly'),
         difficulty: v.difficulty, intensity: v.intensity, equipment: v.equipment.length ? v.equipment : ['bodyweight'],
+        progressionKind: v.progressionKind || null,
         tags: v.tags, videoUrl: v.videoUrl || null, safetyNotes: v.safetyNotes || '',
       });
       await done(ctx, 'Exercise saved');

@@ -3,7 +3,7 @@
 Run: `npm start` (http://localhost:8080) and `npm test`. No dependencies; Node 18+ for tests only.
 
 ## Layout
-- `src/core/` pure logic (no storage, clock or DOM): `engine.js` (recommendations), `equipment.js`, `load.js`, `records.js`, `seed.js`, `dates.js`, `constants.js`, `timer.js` (activity timer), `activity.js` (session progress helpers), `instructions.js` (instruction view model).
+- `src/core/` pure logic (no storage, clock or DOM): `engine.js` (recommendations), `equipment.js`, `load.js`, `records.js`, `seed.js`, `dates.js`, `constants.js`, `timer.js` (activity timer), `activity.js` (session progress helpers), `instructions.js` (instruction view model), `progression.js` (per-exercise progression rules).
 - `src/data/` persistence: `backends.js` (IndexedDB + in-memory), `migrations.js`, `repository.js`, `validate.js`, `service.js` (domain operations).
 - `src/ui/` vanilla DOM views: Today, Exercises, History, Settings. `activity.js` is the running-session activity card and timer, `instructions.js` renders exercise instructions (shared by Today and Exercises), `alert.js` holds the vibration/beep cues.
 - `sw.js` offline cache. Bump `CACHE` and keep `ASSETS` in sync (a test checks this).
@@ -27,7 +27,7 @@ Every render of Today calls `service.refreshRecommendation(date)`, so a change t
 Stores: settings, exercises, equipmentOverrides, plannedDojoSessions, trainingPlans, planExercises, trainingSessions, sessionExercises.
 Schema additions beyond the brief: `exercises.tags` (warmup/cooldown), `trainingSessions.intensity`, `sessionExercises.intensitySnapshot/order`,
 `trainingPlans.variant/mode/equipment/skipReason/startedAt`, `plannedDojoSessions.completedSessionId/rescheduledToId/rescheduledFromId`, `settings.seededAt`.
-Migrations: `settings.schemaVersion` (currently 2); append to `MIGRATIONS` and bump `CURRENT_SCHEMA_VERSION`. IndexedDB structure version is separate (`DB_VERSION`).
+Migrations: `settings.schemaVersion` (currently 3); append to `MIGRATIONS` and bump `CURRENT_SCHEMA_VERSION`. IndexedDB structure version is separate (`DB_VERSION`).
 
 ## Running a home session: activity timer
 Starting a session opens the first unfinished activity (or the one with a live timer). Each activity shows its instructions (collapsible) above its timer, so the timer stays **stopped** while you read. Pick any other activity from the "All activities" list.
@@ -50,7 +50,25 @@ Exercises gain optional fields: `purpose`, `startingPosition`, `steps[]`, `keyPo
 - **Migration 2** adds the new fields to every exercise and fills them for built-in exercises (matched by id, not custom) only where empty. Existing free text, user edits and custom exercises are untouched; it is idempotent.
 - **Custom exercises:** the add/edit form has Purpose, Starting position, Steps, Key points and Common mistakes (one per line; leading numbers and bullets are stripped) and a "Count repetitions only" option (requires a repetition target).
 
+## Exercise library and progression
+**Library.** 52 built-in exercises (kendo footwork and suburi drills, shadow kirikaeshi, conditioning for legs, core, balance, speed and endurance, mobility and recovery). Each has duration, optional repetitions, difficulty, intensity, one equipment requirement (bodyweight, shinai or basic fitness equipment) and structured instructions. Empty-hand versions exist for the main shinai drills, so a travelling or bodyweight-only plan keeps both footwork and technique. Migration 3 adds the new built-ins to installs that were seeded earlier; it matches by id and never changes an exercise that already exists (only a missing level hint is filled in).
+
+**Levels.** Every exercise has its own level, -2 to +5 (0 is the library's starting target), stored on the exercise (`progressionLevel`, `easyStreak`, `lastIncreaseDate`). Each level is worth 10% on one lever, `progressionKind`: `reps` (more repetitions in the same time slot, the default when the exercise has a rep target), `duration` (a longer slot, otherwise) or `none`. The engine reads the exercise through `effectiveExercise`, so selection, scaling and the time budget are unchanged: with every level at 0 the output is the same as before. From level 3 the exercise counts as one difficulty step harder, from level 4 one intensity step harder (capped at 3), so the existing intensity and fatigue rules see the real demand, and the session record stores that intensity.
+
+**Rating.** After finishing an exercise in a running session (completed or partly done, not skipped) the person may tap Too easy / Suitable / Too hard. The rating is kept on the plan item (so Reopen clears it) and applied once, when the session is finished (`finishHomeSession`), in session order:
+- Too easy, done in full, twice in a row: level +1. Partial + too easy says nothing.
+- Suitable: no change; the "too easy" count starts again.
+- Too hard: level -1 straight away (not below -2), count reset.
+- At most one demanding exercise (intensity 2 or 3) goes up per session, and none within 3 days of the last demanding increase; the rating is kept and it goes up at the next "Too easy". Light exercises are not limited.
+- Warm-up, cool-down and recovery exercises (recovery category or a warmup/cooldown tag) never progress, whatever `progressionKind` says; no rating is offered and any stored one is ignored.
+- Light, taper and recovery days use the starting targets, never a raised level (a lowered level still applies).
+The Exercises tab shows the level and what it means in plain words, with Reset level; custom exercises can choose how they progress. Optional `progressionCues` give a hint per level (the "complexity" lever).
+
+**Training load.** Added to the existing modes: conditioning is limited to light intensity the day before a demanding dojo session (taper) and on the day after a demanding dojo session that was actually done (45 min hard, or equivalent load). Light and recovery modes already did this. Equipment defaults and temporary overrides are untouched.
+
 ## Tests, build, offline
-`npm test` (Node built-in runner, no dependencies). `timer.test.js`, `activity.test.js` and `instructions.test.js` cover the timer, the session flow, instructions, migration and compatibility. There is no linter configured; syntax is checked with `node --check`. The DOM views have no automated tests; they were smoke-tested with jsdom outside the repo. `sw.js` `CACHE` is `kendo-assistant-v2`; new files are in `ASSETS`.
+`npm test` (Node built-in runner, no dependencies). `timer.test.js`, `activity.test.js` and `instructions.test.js` cover the timer, the session flow, instructions, migration and compatibility; `progression.test.js` (rules), `progression-flow.test.js` (ratings through sessions, migration 3) and `library.test.js` (library content, equipment, warm-up exclusion, dojo-aware conditioning, level scaling in the engine) cover progression. There is no linter configured; syntax is checked with `node --check`. The DOM views have no automated tests; they were smoke-tested with jsdom outside the repo. `sw.js` `CACHE` is `kendo-assistant-v4`; new files are in `ASSETS`.
 
 Known limitations: no wake lock, so a locked screen can suspend the page (the time is still correct on return, but the beep/vibration may not fire until you return); vibration is unsupported on iOS Safari; if the app is closed, the alert happens on next open.
+
+Progression limitations: levels do not decay when an exercise is not done for a long time (rate it Too hard or use Reset level); ratings can only be given while the session is running; the 10% steps are rounded by the engine (reps to whole numbers, time to 15 s), so a level on a short exercise can look like a small jump.

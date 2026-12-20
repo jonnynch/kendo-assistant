@@ -5,6 +5,7 @@ import { addDays, isISODate, localISODate } from '../core/dates.js';
 import { findOverlap, getEffectiveEquipment, normalizeEquipment } from '../core/equipment.js';
 import { buildSessionExercises, deriveSessionIntensity, deriveSessionStatus, summarizeActual } from '../core/records.js';
 import { activityKind, resultFromProgress } from '../core/activity.js';
+import { FEEDBACK, applyFeedback, canProgress } from '../core/progression.js';
 import { elapsedMs, markAlerted, normalizeTimer, pauseTimer, resetTimer, startTimer } from '../core/timer.js';
 import { ValidationError } from './validate.js';
 
@@ -54,6 +55,12 @@ export function createService(repo) {
   }
 
   const setExerciseActive = (id, isActive) => repo.save('exercises', { id, isActive: !!isActive });
+
+  /** Back to the starting target. Used when a level no longer suits the person. */
+  async function resetProgression(id) {
+    if (!(await repo.get('exercises', id))) throw new ServiceError('Exercise not found', 'not-found');
+    return repo.save('exercises', { id, progressionLevel: 0, easyStreak: 0, lastIncreaseDate: null });
+  }
 
   // ---------- equipment ----------
   async function listOverrides() {
@@ -375,7 +382,7 @@ export function createService(repo) {
     await clearActivityState(planId);
     if (status === 'none') {
       await repo.save('trainingPlans', { id: planId, status: 'skipped', skipReason: 'nothing-completed' });
-      return { session: null, sessionExercises: [] };
+      return { session: null, sessionExercises: [], progression: [] };
     }
 
     const sum = drafts.reduce((a, d) => a + d.actualDurationSeconds, 0);
@@ -388,7 +395,12 @@ export function createService(repo) {
     const sessionExercises = [];
     for (const d of drafts) sessionExercises.push(await repo.save('sessionExercises', { ...d, sessionId: session.id }));
     await repo.save('trainingPlans', { id: planId, status });
-    return { session, sessionExercises };
+
+    // Ratings given during the session move each exercise's level. This is the only place that happens,
+    // and it runs once: a finished session is returned as it is above, so it is never applied twice.
+    const { updates, results: progression } = applyFeedback(exercises, sessionExercises, plan.date);
+    for (const u of updates) await repo.save('exercises', { id: u.id, ...u.patch });
+    return { session, sessionExercises, progression };
   }
 
 
@@ -476,6 +488,17 @@ export function createService(repo) {
     return saveProgress(itemId, 'skipped', 0, null);
   };
 
+  /** Too easy / Suitable / Too hard for a finished activity; null clears it. Applied when the session is finished. */
+  async function setActivityFeedback(planId, itemId, feedback) {
+    if (feedback != null && !FEEDBACK.includes(feedback)) throw new ValidationError('Feedback must be too_easy, suitable or too_hard');
+    const { row, exercise } = await mustGetActivity(planId, itemId);
+    if (!row.progress || row.progress.status === 'skipped') throw new ServiceError('Finish the activity before rating it.', 'bad-status');
+    if (feedback && !canProgress(exercise)) throw new ServiceError('This exercise does not progress, so it is not rated.', 'no-progression');
+    const progress = { ...row.progress, feedback: feedback ?? null };
+    await repo.save('planExercises', { id: itemId, progress });
+    return progress;
+  }
+
   /** Undo a completed, partial or skipped activity so it can be done again. */
   async function reopenActivity(planId, itemId) {
     await mustGetActivity(planId, itemId);
@@ -522,14 +545,14 @@ export function createService(repo) {
   return {
     today: () => localISODate(),
     getSettings, updateSettings,
-    listExercises, saveExercise, setExerciseActive,
+    listExercises, saveExercise, setExerciseActive, resetProgression,
     listOverrides, addOverride, updateOverride, removeOverride, endOverride, effectiveEquipment, nextOverride,
     planDojo, updatePlannedDojo, rescheduleDojo, cancelDojo, completePlannedDojo, listPlannedDojo, upcomingDojo,
     recordDojoKeiko,
     buildRecommendation, createPlan, getPlan, planForDate, refreshRecommendation, regeneratePlan, savePlanItems,
     startPlan, unstartPlan, skipPlan, markRestDay, finishHomeSession,
     startActivityTimer, pauseActivityTimer, resumeActivityTimer, resetActivityTimer, acknowledgeTimerAlert,
-    completeActivity, skipActivity, reopenActivity,
+    completeActivity, skipActivity, reopenActivity, setActivityFeedback,
     listHistory, getStats,
     get warnings() { return repo.warnings; },
   };

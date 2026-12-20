@@ -2,6 +2,7 @@
 
 import { INTENSITY_WEIGHT } from './constants.js';
 import { clampIntensity, isActualSession } from './load.js';
+import { FEEDBACK, effectiveIntensity } from './progression.js';
 
 /**
  * Snapshot each plan item as a session exercise so later library edits never change history.
@@ -19,11 +20,12 @@ export function buildSessionExercises(items, results, exercisesById) {
       exerciseId: ex ? ex.id : item.exerciseId || null,
       exerciseNameSnapshot: ex ? ex.name : 'Unknown exercise',
       categorySnapshot: ex ? ex.category : 'conditioning',
-      intensitySnapshot: ex ? clampIntensity(ex.intensity) : 2,
+      intensitySnapshot: ex ? effectiveIntensity(ex) : 2, // a progressed exercise is recorded at the demand it had
       order: i,
       status,
       actualDurationSeconds: status === 'skipped' ? 0 : Math.max(0, Math.round(Number(r.actualDurationSeconds) || 0)),
       actualRepetitions: status === 'skipped' || r.actualRepetitions == null ? null : Math.max(0, Math.round(Number(r.actualRepetitions) || 0)),
+      feedback: status !== 'skipped' && FEEDBACK.includes(r.feedback) ? r.feedback : null,
       notes: typeof r.notes === 'string' ? r.notes : '',
     };
   });

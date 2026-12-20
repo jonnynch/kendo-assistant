@@ -4,9 +4,10 @@
 
 import { activityKind, progressStatus } from '../core/activity.js';
 import { CATEGORY_LABELS, PHASE_LABELS } from '../core/constants.js';
+import { FEEDBACK, FEEDBACK_LABELS, canProgress, describeProgression } from '../core/progression.js';
 import { markAlerted, needsAlert, timerView } from '../core/timer.js';
 import { notifyTargetReached, primeAudio } from './alert.js';
-import { btn, chip, h, toast } from './dom.js';
+import { act, btn, chip, h, toast } from './dom.js';
 import { fmtClock, fmtDuration, targetText } from './format.js';
 import { instructionsView } from './instructions.js';
 
@@ -57,9 +58,27 @@ function finishedSummary(ctx, plan, item) {
     : `${p.status === 'partial' ? 'Partly done' : 'Done'}: ${fmtDuration(p.actualDurationSeconds)}${p.actualRepetitions ? `, ${p.actualRepetitions} reps` : ''}`;
   return h('div', { class: 'result-box' },
     h('p', null, h('strong', null, text)),
+    feedbackRow(ctx, plan, item),
     h('div', { class: 'row btns wrap' },
       btn('Next activity', async () => { ctx.state.activeItemId = null; await ctx.refresh(); }, { primary: true }),
       btn('Reopen', async () => { await ctx.service.reopenActivity(plan.id, item.id); await ctx.refresh(); })));
+}
+
+/**
+ * Too easy / Suitable / Too hard. Shown only for finished exercises that can progress (never skipped
+ * ones, and never warm-up, mobility or recovery). The rating is applied when the session is finished.
+ */
+function feedbackRow(ctx, plan, item) {
+  const ex = item.exercise;
+  if (!ex || !canProgress(ex) || item.progress.status === 'skipped') return null;
+  const current = item.progress.feedback || null;
+  return h('div', { class: 'feedback' },
+    h('p', { class: 'strong-label' }, 'How was this exercise?'),
+    h('div', { class: 'chips', role: 'group', 'aria-label': 'How was this exercise?' }, FEEDBACK.map((f) => h('button', {
+      type: 'button', class: `tab-chip${current === f ? ' on' : ''}`, 'aria-pressed': String(current === f),
+      onclick: act(async () => { await ctx.service.setActivityFeedback(plan.id, item.id, current === f ? null : f); await ctx.refresh(); }),
+    }, FEEDBACK_LABELS[f]))),
+    h('p', { class: 'fineprint' }, `${describeProgression(ex)} Optional: tap again to clear.`));
 }
 
 function resultControls(ctx, plan, item, kind) {
