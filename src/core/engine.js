@@ -4,7 +4,8 @@
 import { CATEGORIES, DOJO_TYPE_LABELS, EQUIPMENT_LABELS } from './constants.js';
 import { addDays, diffDays, isISODate, toDayNumber } from './dates.js';
 import { exerciseIsCompatible, getEffectiveEquipment } from './equipment.js';
-import { clampIntensity, fatigueScore, isActualSession, isDemandingPlanned } from './load.js';
+import { clampIntensity, DEMANDING_PLANNED_LOAD, fatigueScore, isActualSession, isDemandingPlanned, sessionLoad } from './load.js';
+import { effectiveExercise } from './progression.js';
 
 export const MIN_MINUTES = 5;
 export const MAX_MINUTES = 180;
@@ -15,7 +16,7 @@ export const MIN_HISTORY_SESSIONS = 3; // actual sessions in the last 28 days
 const MODES = {
   normal: { maxIntensity: 3, weights: { footwork: 0.3, technique: 0.3, conditioning: 0.3, recovery: 0.1 } },
   easy: { maxIntensity: 2, weights: { footwork: 0.35, technique: 0.35, conditioning: 0.1, recovery: 0.2 } },
-  taper: { maxIntensity: 2, weights: { footwork: 0.4, technique: 0.3, conditioning: 0.05, recovery: 0.25 } },
+  taper: { maxIntensity: 2, maxConditioningIntensity: 1, weights: { footwork: 0.4, technique: 0.3, conditioning: 0.05, recovery: 0.25 } },
   light: { maxIntensity: 1, weights: { footwork: 0.35, technique: 0.2, conditioning: 0, recovery: 0.45 }, maxMinutes: 20 },
   recovery: { maxIntensity: 1, weights: { footwork: 0.2, technique: 0.15, conditioning: 0.05, recovery: 0.6 } },
 };
@@ -153,6 +154,15 @@ export function recommend(input) {
   const mode = chooseMode({ fatigue, plannedToday, demandingTomorrow });
   const cfg = MODES[mode];
 
+  // Conditioning stays light on the day before a demanding dojo session (taper) and on the day
+  // after one that was actually done, so leg and core work never piles onto keiko.
+  const afterDemandingDojo = sessions.some((s) => s.sessionType === 'dojo' && diffDays(date, s.date) >= 0 && diffDays(date, s.date) <= 1 && sessionLoad(s) >= DEMANDING_PLANNED_LOAD);
+  const conditioningCap = Math.min(cfg.maxConditioningIntensity || 3, afterDemandingDojo ? 1 : 3);
+
+  // Progression raises targets only on normal and easy days; light, taper and recovery days use the starting targets.
+  const push = mode === 'normal' || mode === 'easy';
+  const library = (input.exercises || []).map((e) => (e ? effectiveExercise(e, { push }) : e));
+
   // ---- time budget ----
   const cappedMinutes = cfg.maxMinutes ? Math.min(minutes, cfg.maxMinutes) : minutes;
   const totalSec = cappedMinutes * 60;
@@ -170,10 +180,11 @@ export function recommend(input) {
   };
   const rank = (list) => [...list].sort((a, b) => scoreOf(b) - scoreOf(a) || String(a.id).localeCompare(String(b.id)));
 
-  const active = (input.exercises || []).filter((e) => e && e.isActive !== false && exerciseIsCompatible(e, equipment));
+  const active = library.filter((e) => e && e.isActive !== false && exerciseIsCompatible(e, equipment));
   const justDidHard = (e) => intensityOf(e) >= 3 && (uses.get(e.id) || []).some((ago) => ago <= 1);
   const buildPool = (maxDifficulty) =>
-    active.filter((e) => intensityOf(e) <= cfg.maxIntensity && difficultyOf(e) <= maxDifficulty && !justDidHard(e));
+    active.filter((e) => intensityOf(e) <= cfg.maxIntensity && difficultyOf(e) <= maxDifficulty && !justDidHard(e)
+      && (e.category !== 'conditioning' || intensityOf(e) <= conditioningCap));
 
   let pool = buildPool(beginner ? 1 : 3);
   if (beginner && pool.filter((e) => e.category !== 'recovery').length < 2) pool = buildPool(3);
@@ -260,6 +271,7 @@ export function recommend(input) {
   } else if (mode === 'taper') parts.push('A demanding dojo session is planned for tomorrow, so today keeps the intensity moderate and adds extra mobility.');
   else if (mode === 'easy') parts.push('Recent training has been fairly demanding, so intensity is kept moderate today.');
   else parts.push('Recent training load is manageable, so this is a balanced session across footwork, technique and conditioning.');
+  if (afterDemandingDojo && mode !== 'recovery' && mode !== 'light') parts.push('You trained hard at the dojo recently, so conditioning is kept light today.');
   if (beginner) parts.push('There is little recent training history, so the exercises are beginner-friendly.');
 
   const eqText = describeEquipment(equipment);
@@ -290,6 +302,8 @@ export function recommend(input) {
       beginner,
       fatigue: Math.round(fatigue * 10) / 10,
       maxIntensity: cfg.maxIntensity,
+      conditioningCap,
+      progressionApplied: push,
       plannedTodayId: plannedToday ? plannedToday.id : null,
       plannedTomorrowId: demandingTomorrow ? demandingTomorrow.id : null,
       variant,

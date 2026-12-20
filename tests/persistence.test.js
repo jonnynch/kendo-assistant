@@ -11,7 +11,7 @@ test('first run seeds the exercise library and default settings', async () => {
   const { service } = await makeEnv();
   const all = await service.listExercises();
   assert.equal(all.length, SEED_EXERCISES.length);
-  assert.ok(all.length >= 15 && all.length <= 25);
+  assert.ok(all.length >= 40 && all.length <= 80);
   for (const c of ['footwork', 'technique', 'conditioning', 'recovery']) assert.ok(all.some((e) => e.category === c));
   for (const e of all) {
     assert.ok(e.name && e.description && e.instructions && e.safetyNotes && e.defaultDurationSeconds > 0);

@@ -6,6 +6,7 @@ import {
   PLAN_STATUSES, PLANNED_STATUSES, SESSION_STATUSES, SESSION_TYPES,
 } from '../core/constants.js';
 import { isISODate } from '../core/dates.js';
+import { EASY_RATINGS_TO_INCREASE, FEEDBACK, MAX_LEVEL, MIN_LEVEL, PROGRESSION_KINDS } from '../core/progression.js';
 
 export class ValidationError extends Error {
   constructor(message) { super(message); this.name = 'ValidationError'; }
@@ -53,6 +54,11 @@ const SPECS = {
     keyPoints: ['array', { def: () => [], strings: true }],
     commonMistakes: ['array', { def: () => [], strings: true }],
     repsOnly: ['bool', { def: false }],
+    progressionKind: ['string', { nullable: true, enum: PROGRESSION_KINDS }], // null = chosen automatically (see core/progression.js)
+    progressionCues: ['array', { def: () => [], strings: true }],          // optional hint per level: cue 0 is shown at level 1
+    progressionLevel: ['int', { def: 0, min: MIN_LEVEL, max: MAX_LEVEL }],
+    easyStreak: ['int', { def: 0, min: 0, max: EASY_RATINGS_TO_INCREASE }],
+    lastIncreaseDate: ['date', { nullable: true }],
     tags: ['array', { def: () => [] }],
     isCustom: ['bool', { def: false }],
     isActive: ['bool', { def: true }],
@@ -126,6 +132,7 @@ const SPECS = {
     order: ['int', { def: 0, min: 0 }],
     actualDurationSeconds: ['number', { def: 0, min: 0 }],
     actualRepetitions: ['number', { nullable: true, min: 0 }],
+    feedback: ['string', { nullable: true, enum: FEEDBACK }],
     status: ['string', { required: true, enum: ITEM_STATUSES }],
     notes: ['string', { def: '' }],
   },

@@ -1,4 +1,5 @@
 import { DOJO_TYPE_LABELS, INTENSITY_LABELS } from '../core/constants.js';
+import { FEEDBACK_LABELS } from '../core/progression.js';
 import { btn, chip, h } from './dom.js';
 import { dojoCard } from './components.js';
 import { dojoForm, keikoDialog } from './dialogs.js';
@@ -36,6 +37,6 @@ function sessionCard(s) {
     s.exercises.length > 0 && h('details', null,
       h('summary', null, `${s.exercises.filter((e) => e.status !== 'skipped').length} of ${s.exercises.length} exercises done`),
       h('ul', { class: 'plain' }, s.exercises.map((e) => h('li', { class: e.status === 'skipped' ? 'skipped' : '' },
-        `${e.exerciseNameSnapshot}: ${e.status === 'skipped' ? 'skipped' : `${fmtDuration(e.actualDurationSeconds)}${e.actualRepetitions ? `, ${e.actualRepetitions} reps` : ''}${e.status === 'partial' ? ' (partial)' : ''}`}`)))));
+        `${e.exerciseNameSnapshot}: ${e.status === 'skipped' ? 'skipped' : `${fmtDuration(e.actualDurationSeconds)}${e.actualRepetitions ? `, ${e.actualRepetitions} reps` : ''}${e.status === 'partial' ? ' (partial)' : ''}${e.feedback ? `, ${FEEDBACK_LABELS[e.feedback].toLowerCase()}` : ''}`}`)))));
 }
 export { DOJO_TYPE_LABELS };

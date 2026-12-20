@@ -99,13 +99,13 @@ test('migration fills built-in guidance without touching free text, user edits o
   await migrate(backend, { now: 't' }); // idempotent
 });
 
-test('history and session records are unchanged in shape', async () => {
+test('history and session records keep their shape (feedback is the one additive field)', async () => {
   const { service } = await makeEnv();
   const { plan, items } = await service.createPlan('2026-12-19', { minutes: 20 });
   await service.startPlan(plan.id);
   await service.completeActivity(plan.id, items[0].id, { at: 1 });
   const { session, sessionExercises } = await service.finishHomeSession(plan.id, {});
-  assert.deepEqual(Object.keys(sessionExercises[0]).sort(), ['actualDurationSeconds', 'actualRepetitions', 'categorySnapshot', 'createdAt', 'exerciseId', 'exerciseNameSnapshot', 'id', 'intensitySnapshot', 'notes', 'order', 'sessionId', 'status', 'updatedAt']);
+  assert.deepEqual(Object.keys(sessionExercises[0]).sort(), ['actualDurationSeconds', 'actualRepetitions', 'categorySnapshot', 'createdAt', 'exerciseId', 'exerciseNameSnapshot', 'feedback', 'id', 'intensitySnapshot', 'notes', 'order', 'sessionId', 'status', 'updatedAt']);
   assert.equal(session.sessionType, 'home');
   assert.equal((await service.getStats()).count, 1);
 });
