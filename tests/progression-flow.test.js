@@ -200,3 +200,45 @@ test('an install that was seeded long ago shows the new exercises after upgradin
   assert.equal(all.length, SEED_EXERCISES.length);
   assert.deepEqual((await service.getSettings()).defaultEquipment, ['bodyweight'], 'settings untouched');
 });
+
+// ---- intensity snapshot on the plan ----
+test('a plan is recorded at the intensity it was built with, even if the exercise progresses afterwards', async () => {
+  const { service } = await makeEnv();
+  const { plan, items } = await service.createPlan(DATE, { minutes: 30 });
+  assert.ok(items.length && items.every((i) => [1, 2, 3].includes(i.intensity)), 'every item stores its prescribed intensity');
+  for (const e of await service.listExercises()) await service.saveExercise({ id: e.id, progressionLevel: 5 });
+  const { sessionExercises } = await service.finishHomeSession(plan.id, {
+    results: items.map((i) => ({ planExerciseId: i.id, status: 'completed', actualDurationSeconds: i.targetDurationSeconds })),
+  });
+  assert.deepEqual(sessionExercises.map((e) => e.intensitySnapshot), items.map((i) => i.intensity));
+});
+
+test('a progressed exercise on a light day is recorded at its starting intensity, also for plans saved before the snapshot', async () => {
+  const { service } = await makeEnv();
+  await service.saveExercise({ id: 'ex-squats', progressionLevel: 4 });
+  await service.planDojo({ date: DATE, expectedDurationMinutes: 60 });
+  const { plan } = await service.createPlan(DATE, { minutes: 30 });
+  assert.equal(plan.mode, 'light');
+  // As stored before intensity was snapshotted: no `intensity` on the item.
+  await service.savePlanItems(plan.id, [{ exerciseId: 'ex-squats', phase: 'main', targetDurationSeconds: 120, targetRepetitions: null }]);
+  await service.startPlan(plan.id);
+  const { items } = await service.getPlan(plan.id);
+  assert.equal(items[0].intensity, null);
+  await service.completeActivity(plan.id, items[0].id, { at: 1 });
+  const result = await service.finishHomeSession(plan.id, {});
+  assert.equal(result.sessionExercises[0].intensitySnapshot, 2, 'level 4 is not applied on a light day');
+  assert.equal(result.session.intensity, 2);
+});
+
+test('customised items keep their snapshot, so the recorded intensity is the one that was prescribed', async () => {
+  const { service } = await makeEnv();
+  await service.saveExercise({ id: 'ex-squats', progressionLevel: 4 });
+  const { plan } = await service.createPlan(DATE, { minutes: 30 });
+  await service.savePlanItems(plan.id, [{ exerciseId: 'ex-squats', phase: 'main', targetDurationSeconds: 120, targetRepetitions: null, intensity: 2 }]);
+  assert.equal((await service.getPlan(plan.id)).items[0].intensity, 2);
+  await service.startPlan(plan.id);
+  const { items } = await service.getPlan(plan.id);
+  await service.completeActivity(plan.id, items[0].id, { at: 1 });
+  const { sessionExercises } = await service.finishHomeSession(plan.id, {});
+  assert.equal(sessionExercises[0].intensitySnapshot, 2);
+});

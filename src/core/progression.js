@@ -75,8 +75,11 @@ export function effectiveExercise(ex, { push = true } = {}) {
   return out;
 }
 
-/** Intensity used when recording load, so a progressed exercise is counted at the demand it really had. */
-export const effectiveIntensity = (ex) => clampIntensity(effectiveExercise(ex).intensity);
+/** Progression raises targets only on normal and easy days; light, taper and recovery days use the starting targets. An unknown mode (an older plan) counts as a push day. */
+export const modeAllowsPush = (mode) => mode == null || mode === 'normal' || mode === 'easy';
+
+/** Intensity used when recording load, so a progressed exercise is counted at the demand it really had. Pass `push: false` for a light, taper or recovery day. */
+export const effectiveIntensity = (ex, { push = true } = {}) => clampIntensity(effectiveExercise(ex, { push }).intensity);
 
 /** One plain sentence for the library and the session screens. */
 export function describeProgression(ex) {

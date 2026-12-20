@@ -5,7 +5,7 @@ import { CATEGORIES, DOJO_TYPE_LABELS, EQUIPMENT_LABELS } from './constants.js';
 import { addDays, diffDays, isISODate, toDayNumber } from './dates.js';
 import { exerciseIsCompatible, getEffectiveEquipment } from './equipment.js';
 import { clampIntensity, DEMANDING_PLANNED_LOAD, fatigueScore, isActualSession, isDemandingPlanned, sessionLoad } from './load.js';
-import { effectiveExercise } from './progression.js';
+import { effectiveExercise, modeAllowsPush } from './progression.js';
 
 export const MIN_MINUTES = 5;
 export const MAX_MINUTES = 180;
@@ -104,6 +104,7 @@ function makeItem(ex, seconds, phase) {
     phase,
     targetDurationSeconds: seconds,
     targetRepetitions: reps,
+    intensity: intensityOf(ex), // `ex` is already the effective exercise for the day, so this is the demand actually prescribed
     notes: '',
   };
 }
@@ -160,7 +161,7 @@ export function recommend(input) {
   const conditioningCap = Math.min(cfg.maxConditioningIntensity || 3, afterDemandingDojo ? 1 : 3);
 
   // Progression raises targets only on normal and easy days; light, taper and recovery days use the starting targets.
-  const push = mode === 'normal' || mode === 'easy';
+  const push = modeAllowsPush(mode);
   const library = (input.exercises || []).map((e) => (e ? effectiveExercise(e, { push }) : e));
 
   // ---- time budget ----

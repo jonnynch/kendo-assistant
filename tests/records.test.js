@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { summarizeActual } from '../src/core/records.js';
+import { buildSessionExercises, summarizeActual } from '../src/core/records.js';
 import { ServiceError } from '../src/data/service.js';
 import { finishAll, makeEnv } from './helpers.js';
 
@@ -221,4 +221,24 @@ test('summarizeActual ignores anything that is not completed or partial', () => 
   assert.equal(ranged.count, 2);
   assert.equal(ranged.home.count, 1);
   assert.equal(ranged.dojo.count, 1);
+});
+
+// ---- intensity snapshot: progression only counts when it was actually prescribed ----
+const progressed = { id: 'ex-p', name: 'Progressed', category: 'conditioning', intensity: 2, difficulty: 1, defaultRepetitions: 10, defaultDurationSeconds: 120, progressionLevel: 4 };
+const done = (id) => [{ planExerciseId: id, status: 'completed', actualDurationSeconds: 120 }];
+const recordedIntensity = (item, opts) => buildSessionExercises([item], done('i1'), new Map([[progressed.id, progressed]]), opts)[0].intensitySnapshot;
+
+test('a stored intensity snapshot is recorded as prescribed, whatever the exercise looks like now', () => {
+  assert.equal(recordedIntensity({ id: 'i1', exerciseId: 'ex-p', intensity: 2 }, { mode: 'normal' }), 2, 'prescribed on a light day, then progressed later');
+  assert.equal(recordedIntensity({ id: 'i1', exerciseId: 'ex-p', intensity: 3 }, { mode: 'light' }), 3, 'the snapshot wins over the mode');
+  assert.equal(recordedIntensity({ id: 'i1', exerciseId: 'ex-p', intensity: 1 }), 1);
+});
+
+test('older plan items without a snapshot follow the plan mode: progression counts only on normal and easy days', () => {
+  const legacy = { id: 'i1', exerciseId: 'ex-p' };
+  for (const mode of ['normal', 'easy']) assert.equal(recordedIntensity(legacy, { mode }), 3, mode);
+  for (const mode of ['light', 'taper', 'recovery']) assert.equal(recordedIntensity(legacy, { mode }), 2, mode);
+  assert.equal(recordedIntensity(legacy), 3, 'unknown mode keeps the previous behaviour');
+  assert.equal(recordedIntensity({ ...legacy, intensity: null }, { mode: 'recovery' }), 2, 'null snapshot counts as missing');
+  assert.equal(recordedIntensity({ ...legacy, intensity: 7 }, { mode: 'recovery' }), 2, 'invalid snapshot counts as missing');
 });

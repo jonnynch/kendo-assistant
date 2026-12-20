@@ -2,15 +2,27 @@
 
 import { INTENSITY_WEIGHT } from './constants.js';
 import { clampIntensity, isActualSession } from './load.js';
-import { FEEDBACK, effectiveIntensity } from './progression.js';
+import { FEEDBACK, effectiveIntensity, modeAllowsPush } from './progression.js';
+
+/**
+ * The intensity the item was prescribed at: the snapshot taken when the plan was built, else (older
+ * plans) recomputed with the same push rule the engine used for the plan's mode.
+ */
+function snapshotIntensity(item, ex, mode) {
+  const n = Number(item.intensity);
+  if (Number.isInteger(n) && n >= 1 && n <= 3) return n;
+  return ex ? effectiveIntensity(ex, { push: modeAllowsPush(mode) }) : 2;
+}
 
 /**
  * Snapshot each plan item as a session exercise so later library edits never change history.
  * @param {object[]} items       plan items (with `id`, `exerciseId`, `order`)
  * @param {object[]} results     [{ planExerciseId, status, actualDurationSeconds, actualRepetitions, notes }]
  * @param {Map<string, object>} exercisesById
+ * @param {{mode?: string|null}} [opts]  the plan's recommendation mode, used only for items saved before
+ *                                       intensity was snapshotted on the plan
  */
-export function buildSessionExercises(items, results, exercisesById) {
+export function buildSessionExercises(items, results, exercisesById, { mode = null } = {}) {
   const byItem = new Map((results || []).map((r) => [r.planExerciseId, r]));
   return items.map((item, i) => {
     const ex = exercisesById.get(item.exerciseId) || item.exercise || null;
@@ -20,7 +32,7 @@ export function buildSessionExercises(items, results, exercisesById) {
       exerciseId: ex ? ex.id : item.exerciseId || null,
       exerciseNameSnapshot: ex ? ex.name : 'Unknown exercise',
       categorySnapshot: ex ? ex.category : 'conditioning',
-      intensitySnapshot: ex ? effectiveIntensity(ex) : 2, // a progressed exercise is recorded at the demand it had
+      intensitySnapshot: snapshotIntensity(item, ex, mode),
       order: i,
       status,
       actualDurationSeconds: status === 'skipped' ? 0 : Math.max(0, Math.round(Number(r.actualDurationSeconds) || 0)),
