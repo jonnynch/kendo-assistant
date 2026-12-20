@@ -241,3 +241,26 @@ test('invalid dates are rejected', () => {
   assert.throws(() => recommend(baseInput({ date: '19/12/2026' })), RangeError);
   assert.ok(ALL.length === 3 && exById('ex-okuri-ashi'));
 });
+
+// ---- the plan snapshots the intensity it actually prescribes ----
+test('plan items carry the effective intensity: progression raises it on normal days only', () => {
+  const squats = { ...exById('ex-squats'), progressionLevel: 4 };
+  const run = (over) => recommend(baseInput({ exercises: [squats], sessions: steadyHistory(), ...over }));
+  const intensities = (rec) => rec.items.map((i) => i.intensity);
+
+  const normal = run();
+  assert.equal(normal.meta.mode, 'normal');
+  assert.deepEqual([...new Set(intensities(normal))], [3], 'level 4 squats are prescribed as hard');
+
+  const light = run({ plannedSessions: [planned({ minutes: 60 })] });
+  assert.equal(light.meta.mode, 'light');
+  assert.deepEqual([...new Set(intensities(light))], [2], 'a light day ignores the raised level');
+
+  const taper = run({ plannedSessions: [planned({ daysAhead: 1, minutes: 90, intensity: 3 })] });
+  assert.equal(taper.meta.mode, 'taper');
+  assert.deepEqual([...new Set(intensities(taper))], [2]);
+
+  const recovery = run({ sessions: [...steadyHistory(), session({ daysAgo: 1, minutes: 120, intensity: 3 }), session({ daysAgo: 0, minutes: 120, intensity: 3 })] });
+  assert.equal(recovery.meta.mode, 'recovery');
+  assert.deepEqual([...new Set(intensities(recovery))], [2]);
+});

@@ -231,6 +231,7 @@ export function createService(repo) {
       await repo.save('planExercises', {
         planId, exerciseId: it.exerciseId, order, phase: it.phase || 'main',
         targetDurationSeconds: it.targetDurationSeconds, targetRepetitions: it.targetRepetitions ?? null, notes: it.notes || '',
+        intensity: Number.isInteger(it.intensity) && it.intensity >= 1 && it.intensity <= 3 ? it.intensity : null,
       });
     }
   }
@@ -376,7 +377,7 @@ export function createService(repo) {
     // An activity that was never completed or skipped counts as skipped, even if its timer ran.
     const explicit = new Map((results || []).map((r) => [r.planExerciseId, r]));
     const merged = items.map((i) => explicit.get(i.id) || resultFromProgress(i)).filter(Boolean);
-    const drafts = buildSessionExercises(items, merged, new Map(exercises.map((e) => [e.id, e])));
+    const drafts = buildSessionExercises(items, merged, new Map(exercises.map((e) => [e.id, e])), { mode: plan.mode });
     const status = deriveSessionStatus(drafts);
 
     await clearActivityState(planId);

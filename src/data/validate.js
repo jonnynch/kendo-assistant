@@ -105,6 +105,7 @@ const SPECS = {
     phase: ['string', { def: 'main', enum: PHASES }],
     targetDurationSeconds: ['number', { def: 120, min: 5, max: 14400 }],
     targetRepetitions: ['number', { nullable: true, min: 1, max: 100000 }],
+    intensity: ['int', { nullable: true, min: 1, max: 3 }], // prescribed intensity when the plan was built; null on older plans
     notes: ['string', { def: '' }],
     progress: ['object', { nullable: true }], // { status, actualDurationSeconds, actualRepetitions } once the activity is finished
     timer: ['object', { nullable: true }],    // see core/timer.js; null = stopped

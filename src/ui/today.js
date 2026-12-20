@@ -123,11 +123,11 @@ function recommendationCard(ctx, pd, eq) {
 // ---------- customising ----------
 const toEditItem = (i) => ({
   exerciseId: i.exerciseId, name: i.exercise ? i.exercise.name : 'Unavailable exercise', category: i.exercise ? i.exercise.category : 'conditioning',
-  phase: i.phase, targetDurationSeconds: i.targetDurationSeconds, targetRepetitions: i.targetRepetitions, notes: i.notes || '',
+  phase: i.phase, targetDurationSeconds: i.targetDurationSeconds, targetRepetitions: i.targetRepetitions, notes: i.notes || '', intensity: i.intensity ?? null,
 });
 const fromExercise = (ex, phase = 'main') => ({
   exerciseId: ex.id, name: ex.name, category: ex.category, phase,
-  targetDurationSeconds: Math.round(ex.defaultDurationSeconds), targetRepetitions: ex.defaultRepetitions ?? null, notes: '',
+  targetDurationSeconds: Math.round(ex.defaultDurationSeconds), targetRepetitions: ex.defaultRepetitions ?? null, notes: '', intensity: ex.intensity, // added at its starting target, so its own intensity
 });
 
 function editList(ctx, plan, eq) {
