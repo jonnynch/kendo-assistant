@@ -1033,3 +1033,31 @@ export const SEED_EXERCISES = [
     safety: 'Pad the knees if needed and move out of the pose slowly.',
   }),
 ];
+
+// Later additions, one compact row each: id|name|category|equipment|seconds|reps|difficulty|intensity|tags|purpose|starting position|steps|key points|mistakes|safety
+const MORE = [
+  'shomen-suburi|Shomen suburi (straight men cuts)|technique|SH|180|40|1|1||Build a straight, accurate men cut with the correct stopping height.|Chudan-no-kamae with a shinai and a safe ceiling height.|Raise overhead along the centre line;Cut forward and down to your own forehead height;Return to chudan and repeat, adding a step when comfortable|Squeeze the grip only as the cut finishes;Keep the left hand on the centre line|Pushing with the right arm;Stopping at a different height each time|Check the space overhead and around you.',
+  'naname-buri|Naname-buri (diagonal swings)|technique|SH|180|30|1|2||Loosen the shoulders and train a correct blade angle with large diagonal swings.|Chudan-no-kamae with a shinai and wide clear space.|Raise overhead;Swing diagonally down to about knee height, alternating sides;Return overhead through the centre|Make large, smooth swings;Turn the wrists so the blade leads|Twisting the hips;Letting the tip hit the floor|Keep well clear of people and furniture.',
+  'empty-naname-buri|Empty-hand naname-buri (no shinai)|technique|BW|180|30|1|1||Practise the diagonal swing path when travelling without a shinai.|Kamae with hands held as if gripping a shinai.|Raise both hands overhead;Bring them diagonally down, alternating sides;Return through the centre|Move from the shoulders;Keep the hips facing forward|Hands separating;Rushing|Stop if your shoulders hurt.',
+  'hiki-men|Hiki-men (strike and retreat)|technique|SH|180|20|2|2||Coordinate a men cut with a quick backward step, returning to a safe distance.|Chudan-no-kamae, imagining close distance, with clear space behind.|Raise the shinai;Cut men as you step back with the left foot first;Keep retreating in balance with zanshin, then return|Cut and first step together;Stay upright|Leaning back;Cutting after the step has finished|Check the floor behind you before starting.',
+  'empty-hiki-men|Strike-and-return footwork (no shinai)|technique|BW|180|20|1|2||Practise stepping in to strike and straight back out, without a shinai.|Kamae with empty hands, clear space in front and behind.|Step in and make a men cut with empty hands;Retreat with the left foot first and cut again;Settle in kamae|Hands and feet finish together;Same posture both ways|Feet crossing;Bobbing up and down|Check the floor behind you before starting.',
+  'maai-control|Maai distance control drill|footwork|BW|180|12|1|1||Learn to hold and recover issoku-itto-no-maai, the one-step striking distance.|Kamae facing a mark on the wall or floor that stands for an opponent.|Step in to striking distance and pause;Step back out to a longer distance;Vary the order and check the distance each time|Move without lifting the head;Stay ready to strike at every pause|Creeping too close;Leaning instead of stepping|Keep steps small on slippery floors.',
+  'bird-dog|Bird dog|conditioning|BW|120|16|1|1||Build trunk stability that keeps posture steady when striking.|On hands and knees, back flat.|Reach one arm and the opposite leg out;Hold briefly;Return and change sides|Hips stay level;Move slowly|Arching the lower back;Swinging the limbs|Use a mat or towel under the knees.',
+  'single-leg-reach|Single-leg hinge and reach|conditioning|BW|150|12|2|1||Build single-leg stability and hip control for the push from the back leg.|Stand on one leg with a soft knee, near a wall.|Hinge at the hip and reach forward as the free leg goes back;Return to standing;Finish one side, then change|Back stays long;Hips stay square|Rounding the back;Locking the knee|Hold the wall if balance is unsteady.',
+  'ytw-raises|Prone Y-T-W shoulder raises|conditioning|BW|150|12|1|1||Strengthen the upper back and shoulders that control the shinai.|Lie face down with the forehead on a towel.|Raise straight arms in a Y shape and lower;Repeat in a T shape;Repeat with elbows bent in a W shape|Lift from the shoulder blades;Keep the neck relaxed|Lifting too high;Shrugging|Stop if you feel shoulder pain.',
+  'knee-to-wall|Knee-to-wall ankle stretch|recovery|BW|120||1|1|warmup,cooldown|Improve ankle bend for footwork and landing.|Face a wall in a short split stance.|Bend the front knee toward the wall with the heel down;Ease back;Repeat, then change sides|Heel stays down;Knee tracks over the toes|Heel lifting;Bouncing|Stay in a pain-free range.',
+  'wall-slides|Wall slides for shoulders|recovery|BW|120||1|1|warmup|Open the shoulders before swinging.|Back against a wall, elbows bent.|Slide the arms up as far as comfortable;Slide down slowly;Repeat|Ribs stay down;Move slowly|Arching the back;Forcing the arms to the wall|Stop before any pinching pain.',
+  'hip-90-90|90/90 hip switches|recovery|BW|120||1|1|warmup,cooldown|Improve hip rotation for stable stance and turning.|Sit with both knees bent, hands behind for support.|Lower both knees to one side;Come back to the middle;Lower to the other side|Move gently;Sit as tall as you can|Forcing the knees down;Holding the breath|Skip if your knees or hips hurt.'
+].map((row) => {
+  const [id, name, category, eq, seconds, reps, difficulty, intensity, tags, purpose, start, steps, keys, mistakes, safety] = row.split('|');
+  const list = steps.split(';');
+  return {
+    ...e(id, name, category, {
+      description: purpose, instructions: `${list.join('. ')}.`, safety,
+      seconds: Number(seconds), reps: reps ? Number(reps) : null, difficulty: Number(difficulty), intensity: Number(intensity),
+      equipment: eq === 'SH' ? SH : BW, tags: tags ? tags.split(',') : [],
+    }),
+    ...g(purpose, start, list, keys.split(';'), mistakes.split(';')),
+  };
+});
+SEED_EXERCISES.push(...MORE);

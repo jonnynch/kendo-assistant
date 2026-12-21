@@ -5,7 +5,16 @@
 import { STORE_NAMES } from '../core/constants.js';
 import { SEED_EXERCISES } from '../core/seed.js';
 
-export const CURRENT_SCHEMA_VERSION = 3;
+export const CURRENT_SCHEMA_VERSION = 4;
+
+const nameKey = (r) => String(r?.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** Built-ins not yet stored, leaving out any the person already added under the same name. */
+function missingBuiltIns(existing, now) {
+  const ids = new Set(existing.map((r) => r && r.id));
+  const names = new Set(existing.map(nameKey));
+  return SEED_EXERCISES.filter((e) => !ids.has(e.id) && !names.has(nameKey(e))).map((e) => ({ ...e, createdAt: now, updatedAt: now }));
+}
 
 const DEFAULTS = {
   exercises: { isActive: true, isCustom: false, tags: [] },
@@ -64,8 +73,7 @@ export const MIGRATIONS = [
       // The library is only seeded once, so existing installs get the new built-ins here.
       // Matched by id: nothing that already exists (edited, disabled or not) is touched.
       const existing = await backend.getAll('exercises');
-      const have = new Set(existing.map((r) => r && r.id));
-      const rows = SEED_EXERCISES.filter((e) => !have.has(e.id)).map((e) => ({ ...e, createdAt: now, updatedAt: now }));
+      const rows = missingBuiltIns(existing, now);
       // Built-ins that gained level hints get them only where the person has none of their own.
       const seeds = new Map(SEED_EXERCISES.map((e) => [e.id, e]));
       for (const r of existing) {
@@ -74,6 +82,14 @@ export const MIGRATIONS = [
           rows.push({ ...r, progressionCues: [...seed.progressionCues] });
         }
       }
+      if (rows.length) await backend.putMany('exercises', rows);
+    },
+  },
+  {
+    to: 4,
+    name: 'add the newer built-in exercises',
+    async run(backend, { now }) {
+      const rows = missingBuiltIns(await backend.getAll('exercises'), now);
       if (rows.length) await backend.putMany('exercises', rows);
     },
   },

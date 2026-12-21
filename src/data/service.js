@@ -207,9 +207,10 @@ export function createService(repo) {
 
   // ---------- plans ----------
   async function recommendationInputs() {
-    const [exercises, settings, overrides, plannedSessions, sessions, sessionExercises] = await Promise.all([
+    const [exercises, settings, overrides, plannedSessions, sessions, sessionExercises, plans, planItems] = await Promise.all([
       repo.list('exercises'), getSettings(), repo.list('equipmentOverrides'), repo.list('plannedDojoSessions'),
       repo.list('trainingSessions'), repo.list('sessionExercises'),
+      repo.list('trainingPlans'), repo.list('planExercises'),
     ]);
     const bySession = new Map();
     for (const se of sessionExercises) {
@@ -218,6 +219,7 @@ export function createService(repo) {
     }
     return {
       exercises, defaultEquipment: settings.defaultEquipment, overrides, plannedSessions,
+      plans: plans.map((p) => ({ ...p, items: planItems.filter((i) => i.planId === p.id) })),
       sessions: sessions.map((s) => ({ ...s, exercises: bySession.get(s.id) || [] })),
     };
   }
