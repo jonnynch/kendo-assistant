@@ -28,7 +28,7 @@ function card(ctx, e) {
   return h('article', { class: `card ex${e.isActive ? '' : ' disabled'}` },
     h('div', { class: 'item-head' }, h('h3', null, e.name), h('span', { class: 'target' }, `${e.repsOnly && e.defaultRepetitions ? '' : fmtDuration(e.defaultDurationSeconds)}${e.defaultRepetitions ? `${e.repsOnly ? '' : ' · '}${e.defaultRepetitions} reps` : ''}`)),
     h('div', { class: 'chips small' },
-      chip(CATEGORY_LABELS[e.category]), chip(`${INTENSITY_LABELS[e.intensity]} intensity`), chip(DIFFICULTY_LABELS[e.difficulty]),
+      chip(CATEGORY_LABELS[e.category]), e.tags.includes('warmup') && chip('Warm-up'), e.tags.includes('cooldown') && chip('Cool-down'), chip(`${INTENSITY_LABELS[e.intensity]} intensity`), chip(DIFFICULTY_LABELS[e.difficulty]),
       canProgress(e) && chip(`Progresses by ${PROGRESSION_KIND_LABELS[progressionKind(e)].toLowerCase()}`),
       e.equipment.map((q) => chip(EQUIPMENT_LABELS[q], 'eq')), e.isCustom && chip('Custom', 'custom'), !e.isActive && chip('Disabled', 'off')),
     h('p', { class: 'fineprint' }, describeProgression(e)),

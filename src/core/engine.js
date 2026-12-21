@@ -1,8 +1,9 @@
 // Deterministic, rule-based recommendation engine. Pure: no storage, no clock, no UI.
 // Same input always yields the same output. `variant` is the only source of variety.
 
-import { CATEGORIES, DOJO_TYPE_LABELS, EQUIPMENT_LABELS } from './constants.js';
+import { CATEGORIES, CATEGORY_LABELS, DOJO_TYPE_LABELS, EQUIPMENT_LABELS } from './constants.js';
 import { addDays, diffDays, isISODate, toDayNumber } from './dates.js';
+import { coverage, findGaps } from './gaps.js';
 import { exerciseIsCompatible, getEffectiveEquipment } from './equipment.js';
 import { clampIntensity, DEMANDING_PLANNED_LOAD, fatigueScore, isActualSession, isDemandingPlanned, sessionLoad } from './load.js';
 import { effectiveExercise, modeAllowsPush } from './progression.js';
@@ -52,9 +53,9 @@ function roundReps(n) {
   return n < 20 ? Math.max(1, Math.round(n)) : Math.round(n / 5) * 5;
 }
 
-function chooseMode({ fatigue, plannedToday, demandingTomorrow }) {
+function chooseMode({ fatigue, dojoDone, plannedToday, demandingTomorrow }) {
   if (fatigue >= THRESHOLDS.recovery) return 'recovery';
-  if (plannedToday) return 'light';
+  if (plannedToday || dojoDone) return 'light';
   if (demandingTomorrow) return 'taper';
   if (fatigue >= THRESHOLDS.easy) return 'easy';
   return 'normal';
@@ -66,14 +67,12 @@ function recentUsage(sessions, date) {
   for (const s of sessions) {
     const ago = diffDays(date, s.date);
     if (ago < 0 || ago > 4) continue;
+    for (const [c, sec] of Object.entries(coverage(s))) catSeconds[c] = (catSeconds[c] || 0) + sec;
     for (const ex of s.exercises || []) {
       if (ex.status === 'skipped') continue;
       if (ex.exerciseId) {
         if (!uses.has(ex.exerciseId)) uses.set(ex.exerciseId, []);
         uses.get(ex.exerciseId).push(ago);
-      }
-      if (CATEGORIES.includes(ex.categorySnapshot)) {
-        catSeconds[ex.categorySnapshot] = (catSeconds[ex.categorySnapshot] || 0) + (Number(ex.actualDurationSeconds) || 0);
       }
     }
   }
@@ -120,6 +119,7 @@ function describeEquipment(list) {
  * @param {object[]} input.exercises               exercise library
  * @param {object[]} [input.sessions]              actual sessions, optionally with `.exercises`
  * @param {object[]} [input.plannedSessions]       planned dojo sessions
+ * @param {object[]} [input.plans]                 past daily plans with `.items`, used to find gaps
  * @param {string[]} [input.defaultEquipment]
  * @param {object[]} [input.overrides]             temporary equipment overrides
  * @param {number} [input.variant]                 integer; changes tie-breaking to regenerate
@@ -152,7 +152,8 @@ export function recommend(input) {
   }).length;
   const beginner = recentCount < MIN_HISTORY_SESSIONS;
 
-  const mode = chooseMode({ fatigue, plannedToday, demandingTomorrow });
+  const dojoDone = sessions.some((s) => s.sessionType === 'dojo' && s.date === date);
+  const mode = chooseMode({ fatigue, dojoDone, plannedToday, demandingTomorrow });
   const cfg = MODES[mode];
 
   // Conditioning stays light on the day before a demanding dojo session (taper) and on the day
@@ -205,6 +206,19 @@ export function recommend(input) {
 
   // ---- main block ----
   const weights = balanceWeights(cfg.weights, catSeconds);
+  // Training gaps shift time between categories on normal and easy days only. Total time and
+  // intensity limits are unchanged, so catching up never makes the session harder.
+  const gapped = [];
+  if (mode === 'normal' || mode === 'easy') {
+    const gaps = findGaps({ date, plans: input.plans, sessions, exercises: input.exercises });
+    for (const [c, ratio] of Object.entries(gaps)) {
+      if (c === 'conditioning' && afterDemandingDojo) continue;
+      weights[c] = Math.min(weights[c] * (1 + 0.5 * ratio), Math.max(weights[c], 0.45));
+      gapped.push(c);
+    }
+    const sum = CATEGORIES.reduce((a, c) => a + weights[c], 0);
+    for (const c of CATEGORIES) weights[c] /= sum;
+  }
   const byCat = {};
   for (const c of CATEGORIES) byCat[c] = rank(pool.filter((e) => e.category === c && !reserved.has(e)));
   const alloc = {}, used = {};
@@ -265,6 +279,7 @@ export function recommend(input) {
   // ---- explanation ----
   const parts = [];
   if (mode === 'recovery') parts.push('Recent training load is high, so today is a recovery and mobility session with light movement only.');
+  else if (mode === 'light' && !plannedToday) parts.push('You have already trained at the dojo today, so anything more is short and light.');
   else if (mode === 'light') {
     const label = DOJO_TYPE_LABELS[plannedToday.sessionType] || 'dojo session';
     parts.push(`A ${label.toLowerCase()} is planned for today${plannedToday.startTime ? ` at ${plannedToday.startTime}` : ''}, so this is a short, light session to prepare without tiring you out.`);
@@ -273,6 +288,7 @@ export function recommend(input) {
   else if (mode === 'easy') parts.push('Recent training has been fairly demanding, so intensity is kept moderate today.');
   else parts.push('Recent training load is manageable, so this is a balanced session across footwork, technique and conditioning.');
   if (afterDemandingDojo && mode !== 'recovery' && mode !== 'light') parts.push('You trained hard at the dojo recently, so conditioning is kept light today.');
+  if (gapped.length) parts.push(`Recent ${gapped.map((c) => CATEGORY_LABELS[c].toLowerCase()).join(' and ')} was left unfinished, so it gets a little more of today's time.`);
   if (beginner) parts.push('There is little recent training history, so the exercises are beginner-friendly.');
 
   const eqText = describeEquipment(equipment);

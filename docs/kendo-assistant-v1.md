@@ -23,11 +23,17 @@ Every render of Today calls `service.refreshRecommendation(date)`, so a change t
 - Only a plan with status `recommended` is ever touched. `customised` (your edits), `started`, `completed`, `partial` and `skipped` plans are returned as they are, and a plan open in Customise is skipped until you save or discard. Regenerating is still your explicit choice for a customised plan.
 - It never creates a plan; Today still does that when the date has none. Manual Regenerate and the minutes field are unchanged, and a regenerated variant is kept by later refreshes.
 
+## Adapting to actual training
+- `core/gaps.js` compares the main-phase footwork, technique and conditioning time planned over the last two days (plus a partial or skipped plan today) with what was done. A category short by 40% and at least a minute is a gap. Older gaps count half, later training pays them off, rest days are ignored.
+- On normal and easy days a gap raises that category's share by up to 50% (ceiling 45%). Total time, intensity and difficulty limits do not change. Missed exercises are not queued; normal rotation chooses.
+- Recovery, light and taper days ignore gaps. Conditioning gaps also wait after a demanding dojo session.
+- A dojo session done today makes any further home recommendation light. Dojo time counts as 40% footwork, 60% technique.
+
 ## Data
 Stores: settings, exercises, equipmentOverrides, plannedDojoSessions, trainingPlans, planExercises, trainingSessions, sessionExercises.
 Schema additions beyond the brief: `exercises.tags` (warmup/cooldown), `trainingSessions.intensity`, `sessionExercises.intensitySnapshot/order`,
 `trainingPlans.variant/mode/equipment/skipReason/startedAt`, `plannedDojoSessions.completedSessionId/rescheduledToId/rescheduledFromId`, `settings.seededAt`.
-Migrations: `settings.schemaVersion` (currently 3); append to `MIGRATIONS` and bump `CURRENT_SCHEMA_VERSION`. IndexedDB structure version is separate (`DB_VERSION`).
+Migrations: `settings.schemaVersion` (currently 4); append to `MIGRATIONS` and bump `CURRENT_SCHEMA_VERSION`. IndexedDB structure version is separate (`DB_VERSION`).
 
 ## Running a home session: activity timer
 Starting a session opens the first unfinished activity (or the one with a live timer). Each activity shows its instructions (collapsible) above its timer, so the timer stays **stopped** while you read. Pick any other activity from the "All activities" list.
@@ -51,7 +57,7 @@ Exercises gain optional fields: `purpose`, `startingPosition`, `steps[]`, `keyPo
 - **Custom exercises:** the add/edit form has Purpose, Starting position, Steps, Key points and Common mistakes (one per line; leading numbers and bullets are stripped) and a "Count repetitions only" option (requires a repetition target).
 
 ## Exercise library and progression
-**Library.** 52 built-in exercises (kendo footwork and suburi drills, shadow kirikaeshi, conditioning for legs, core, balance, speed and endurance, mobility and recovery). Each has duration, optional repetitions, difficulty, intensity, one equipment requirement (bodyweight, shinai or basic fitness equipment) and structured instructions. Empty-hand versions exist for the main shinai drills, so a travelling or bodyweight-only plan keeps both footwork and technique. Migration 3 adds the new built-ins to installs that were seeded earlier; it matches by id and never changes an exercise that already exists (only a missing level hint is filled in).
+**Library.** 64 built-in exercises (kendo footwork and suburi drills, shadow kirikaeshi, conditioning for legs, core, balance, speed and endurance, mobility and recovery). Each has duration, optional repetitions, difficulty, intensity, one equipment requirement (bodyweight, shinai or basic fitness equipment) and structured instructions. Empty-hand versions exist for the main shinai drills, so a travelling or bodyweight-only plan keeps both footwork and technique. Migration 3 adds the new built-ins to installs that were seeded earlier; it matches by id and never changes an exercise that already exists (only a missing level hint is filled in).
 
 **Levels.** Every exercise has its own level, -2 to +5 (0 is the library's starting target), stored on the exercise (`progressionLevel`, `easyStreak`, `lastIncreaseDate`). Each level is worth 10% on one lever, `progressionKind`: `reps` (more repetitions in the same time slot, the default when the exercise has a rep target), `duration` (a longer slot, otherwise) or `none`. The engine reads the exercise through `effectiveExercise`, so selection, scaling and the time budget are unchanged: with every level at 0 the output is the same as before. From level 3 the exercise counts as one difficulty step harder, from level 4 one intensity step harder (capped at 3), so the existing intensity and fatigue rules see the real demand, and the session record stores that intensity.
 
@@ -67,7 +73,7 @@ The Exercises tab shows the level and what it means in plain words, with Reset l
 **Training load.** Added to the existing modes: conditioning is limited to light intensity the day before a demanding dojo session (taper) and on the day after a demanding dojo session that was actually done (45 min hard, or equivalent load). Light and recovery modes already did this. Equipment defaults and temporary overrides are untouched.
 
 ## Tests, build, offline
-`npm test` (Node built-in runner, no dependencies). `timer.test.js`, `activity.test.js` and `instructions.test.js` cover the timer, the session flow, instructions, migration and compatibility; `progression.test.js` (rules), `progression-flow.test.js` (ratings through sessions, migration 3) and `library.test.js` (library content, equipment, warm-up exclusion, dojo-aware conditioning, level scaling in the engine) cover progression. There is no linter configured; syntax is checked with `node --check`. The DOM views have no automated tests; they were smoke-tested with jsdom outside the repo. `sw.js` `CACHE` is `kendo-assistant-v4`; new files are in `ASSETS`.
+`npm test` (Node built-in runner, no dependencies). `timer.test.js`, `activity.test.js` and `instructions.test.js` cover the timer, the session flow, instructions, migration and compatibility; `progression.test.js` (rules), `progression-flow.test.js` (ratings through sessions, migration 3) and `library.test.js` (library content, equipment, warm-up exclusion, dojo-aware conditioning, level scaling in the engine) cover progression. There is no linter configured; syntax is checked with `node --check`. The DOM views have no automated tests; they were smoke-tested with jsdom outside the repo. `sw.js` `CACHE` is `kendo-assistant-v5`; new files are in `ASSETS`.
 
 Known limitations: no wake lock, so a locked screen can suspend the page (the time is still correct on return, but the beep/vibration may not fire until you return); vibration is unsupported on iOS Safari; if the app is closed, the alert happens on next open.
 
